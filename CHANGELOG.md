@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Redesigned the weekly schedule as a site-by-day board. Move an existing shift with drag-and-drop or the Move dialog.
+- Added resizing for saved shifts. Positions can be removed after their officer field is saved as Unassigned.
 - Added a site staffing dropdown with values up to 100. New shifts offer an officer dropdown for each required position, with group editing and conflict checks.
 - Added an optional job title to Officer Management.
 - Added optional daily staffing targets to site records. The weekly summary flags days below target, including days without shifts, and counts each assigned officer once per site and day.

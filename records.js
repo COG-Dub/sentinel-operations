@@ -208,7 +208,7 @@ function isValidOfficerDetails(values) {
   return unique.size === qualifications.length && [...unique].every(value => typeof value === 'string');
 }
 
-function isShiftTime(value) {
+export function isShiftTime(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
     || value.startsWith('0000')) return false;
 
@@ -247,7 +247,28 @@ function nextStaffingGroup(rows) {
   return `staffing-${number}`;
 }
 
-export function saveStaffedShift(db, index, site, officers, start, end) {
+function getOriginalShiftSlots(assignments, origins, size) {
+  if (origins === undefined) return assignments;
+  if (!Array.isArray(origins) || origins.length !== size) {
+    throw new Error('Each submitted officer slot needs a valid source or a new slot.');
+  }
+
+  const used = new Set();
+  const slots = Array.from(origins, origin => {
+    if (origin === null) return null;
+    if (!Number.isInteger(origin) || origin < 0 || origin >= assignments.length || used.has(origin)) {
+      throw new Error('Each retained officer slot must refer to a different saved slot.');
+    }
+    used.add(origin);
+    return assignments[origin];
+  });
+  if (assignments.some(({ record }, position) => record[1] !== null && !used.has(position))) {
+    throw new Error('Set the officer to Unassigned and save before removing that slot.');
+  }
+  return slots;
+}
+
+export function saveStaffedShift(db, index, site, officers, start, end, slotOrigins) {
   if (!isShiftTime(start)) throw new Error('Enter a valid shift start date and time.');
   if (!isShiftTime(end)) throw new Error('Enter a valid shift end date and time.');
   if (end <= start) throw new Error('Shift end must be after the start. For overnight shifts, choose the next date.');
@@ -261,9 +282,14 @@ export function saveStaffedShift(db, index, site, officers, start, end) {
   }
 
   const required = index === null ? getRequiredOfficerSlots(siteRecord) : assignments.length;
-  if (!Array.isArray(officers) || officers.length !== required) {
+  if (index !== null && slotOrigins !== undefined) {
+    if (!Array.isArray(officers) || officers.length < 1 || officers.length > maxStaffingSlots) {
+      throw new Error(`A shift needs between 1 and ${maxStaffingSlots} officer slots.`);
+    }
+  } else if (!Array.isArray(officers) || officers.length !== required) {
     throw new Error(`This shift requires ${required} officer ${required === 1 ? 'slot' : 'slots'}.`);
   }
+  const previousSlots = getOriginalShiftSlots(assignments, slotOrigins, officers.length);
 
   const officerRecords = new Map(db.Officers.map(record => [record.id, record]));
   const officerIds = new Set();
@@ -271,7 +297,7 @@ export function saveStaffedShift(db, index, site, officers, start, end) {
     if (officer === null) continue;
     const record = officerRecords.get(officer?.id);
     if (!record || typeof officer.label !== 'string'
-      || (record.archived && record.id !== assignments[position]?.record[1]?.id)) {
+      || (record.archived && record.id !== previousSlots[position]?.record[1]?.id)) {
       throw new Error(`Choose a saved officer or Unassigned for slot ${position + 1}.`);
     }
     if (officerIds.has(record.id)) throw new Error('Assign each officer to only one slot in a shift.');
@@ -294,17 +320,24 @@ export function saveStaffedShift(db, index, site, officers, start, end) {
   const group = officers.length > 1
     ? assignments[0]?.record[2].staffingGroup ?? nextStaffingGroup(db.Scheduling) : undefined;
   const records = officers.map((officer, position) => {
-    const previous = assignments[position]?.record;
+    const previous = previousSlots[position]?.record;
     const shift = { ...previous?.[2], start, end };
     if (group) shift.staffingGroup = group;
+    else delete shift.staffingGroup;
     return [site, officer, shift, ...(previous?.slice(3) ?? [])];
   });
   if (index === null) {
     db.Scheduling.push(...records);
   } else {
-    assignments.forEach((assignment, position) => {
+    assignments.slice(0, records.length).forEach((assignment, position) => {
       db.Scheduling[assignment.index] = records[position];
     });
+    for (const assignment of assignments.slice(records.length).reverse()) {
+      db.Scheduling.splice(assignment.index, 1);
+    }
+    if (records.length > assignments.length) {
+      db.Scheduling.splice(assignments.at(-1).index + 1, 0, ...records.slice(assignments.length));
+    }
   }
   return records;
 }

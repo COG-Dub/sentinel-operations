@@ -1,3 +1,5 @@
+import { isShiftTime } from './records.js';
+
 // Treat these as calendar dates so adding a day stays independent of local DST.
 export function addCalendarDays(date, number) {
   const day = new Date(`${date}T00:00:00Z`);
@@ -65,6 +67,53 @@ export function groupScheduleEntries(entries) {
   return visible;
 }
 
+function compareSiteNames(left, right) {
+  return left.siteName.localeCompare(right.siteName, 'en') || left.siteId.localeCompare(right.siteId, 'en');
+}
+
+export function getScheduleLanes(days, sites) {
+  const directory = new Map(sites.map(site => [site.id, site]));
+  const lanes = new Map();
+  const addLane = (siteId, siteName, archived) => {
+    const lane = { siteId, siteName, archived, days: days.map(({ date }) => ({ date, shifts: [] })) };
+    lanes.set(siteId, lane);
+    return lane;
+  };
+
+  for (const site of sites) {
+    if (!site.archived && !site.unresolved) addLane(site.id, site.values[0], false);
+  }
+
+  days.forEach(({ shifts }, dayIndex) => {
+    for (const entry of shifts) {
+      const [site] = entry.record;
+      const lane = lanes.get(site.id) ?? addLane(site.id, directory.get(site.id)?.values[0] || site.label, true);
+      lane.days[dayIndex].shifts.push(entry);
+    }
+  });
+
+  for (const lane of lanes.values()) {
+    for (const day of lane.days) day.shifts = groupScheduleEntries(day.shifts);
+  }
+  return [...lanes.values()].sort(compareSiteNames);
+}
+
+export function shiftRangeOnDate(shift, date) {
+  if (!shift?.start || !shift.end) throw new Error('Add start and end dates before moving this shift.');
+  if (!isShiftTime(shift.start) || !isShiftTime(shift.end) || shift.end <= shift.start) {
+    throw new Error('This shift needs a valid start and end before it can be moved.');
+  }
+
+  const start = `${date}${shift.start.slice(10)}`;
+  if (!isShiftTime(start)) throw new Error('Choose a valid date to move this shift.');
+
+  // Use UTC as a calendar calculation. Shift times are kept as local clock values.
+  const duration = Date.parse(`${shift.end}Z`) - Date.parse(`${shift.start}Z`);
+  const end = new Date(Date.parse(`${start}Z`) + duration).toISOString().slice(0, -8);
+  if (!isShiftTime(end)) throw new Error('The moved shift would end outside the supported date range.');
+  return { start, end };
+}
+
 function coverageRow(date, siteId, siteName, target = null) {
   return {
     date,
@@ -108,8 +157,7 @@ export function getStaffingCoverage(days, sites, officers) {
     }
 
     return [...bySite.values()]
-      .sort((left, right) => left.siteName.localeCompare(right.siteName, 'en')
-        || left.siteId.localeCompare(right.siteId, 'en'))
+      .sort(compareSiteNames)
       .map(({ officerIds, ...counts }) => ({
         ...counts,
         scheduledOfficers: officerIds.size,

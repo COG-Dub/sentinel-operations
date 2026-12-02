@@ -33,8 +33,41 @@
 .schedule-week-nav{margin-top:12px}
 .schedule-week-nav[hidden],.schedule-status:empty{display:none}
 .schedule-status{margin-bottom:0}
-.schedule-day{display:grid;grid-template-columns:minmax(8rem,.3fr) minmax(0,1fr);gap:12px;border-top:1px solid #293a50;padding:12px 0}
-.schedule-day h4,.schedule-day p{margin:0}
+.board-panel{padding:0;overflow:hidden;margin-bottom:15px}
+.board-heading{padding:16px 18px;display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.board-heading h3,.board-heading p{margin:0}
+.board-heading h3{font-size:19px}
+.board-heading p{font-size:13px}
+.board-touch-hint{display:none}
+@media(pointer:coarse){.board-desktop-hint{display:none}.board-touch-hint{display:block}}
+.board-empty{padding:0 18px 16px}
+.board-scroll{overflow:auto;max-height:min(67vh,580px);border-top:1px solid #293a50}
+.board-scroll:focus-visible{outline:2px solid #81c5ff;outline-offset:-2px}
+.schedule-board{min-width:1050px;table-layout:fixed;border-collapse:separate;border-spacing:0;background:#0f1b2d}
+.schedule-board th,.schedule-board td{padding:8px;border-right:1px solid #26354a;vertical-align:top}
+.schedule-board thead th{position:sticky;top:0;z-index:2;background:#1a2940;padding:9px 10px;color:#b5c7df}
+.schedule-board thead th:first-child,.schedule-board tbody th{position:sticky;left:0;width:138px}
+.schedule-board thead th:first-child{z-index:3}
+.schedule-board tbody th{z-index:1;background:#162438;padding:12px 10px}
+.schedule-board th span,.schedule-board th small{display:block;font-size:12px}
+.schedule-board th strong{display:block;color:#e5edf8;font-size:23px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}
+.schedule-board .board-today{background:#112b45}
+.schedule-board thead .board-today{box-shadow:inset 0 3px #59a9ef}
+.schedule-board td{height:68px}
+.board-shift{padding:8px;margin-bottom:6px;border-radius:8px;border:1px solid #416ea4;border-left:3px solid #70b7fa;background:#1a3352;color:#edf6ff;font-size:13px;overflow-wrap:anywhere}
+.board-shift:last-child{margin-bottom:0}
+.board-shift-open{border-color:#8f713c;border-left-color:#ffc46b;background:#3a3026;color:#ffefd6}
+.board-shift[draggable]{cursor:grab}
+.board-shift[draggable]:active{cursor:grabbing}
+.board-shift-time{font-weight:650;font-variant-numeric:tabular-nums}
+.board-shift-time small{font-weight:400;display:block;color:inherit}
+.board-officers{margin-top:4px;line-height:1.3}
+.board-shift .row-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-top:5px}
+.board-shift button{min-height:36px;padding:3px 1px;font-size:11px}
+.board-dragging td[data-drop-site]{background:#13243a}
+.schedule-board .board-drop-target{background:#214163;outline:2px dashed #81c5ff;outline-offset:-3px}
+#shift-move-dialog{width:min(440px,calc(100% - 28px));max-width:none;border:1px solid #34465e;border-radius:14px;background:#121e30;color:#e5edf8;padding:20px}
+#shift-move-dialog::backdrop{background:#060b15b8}
 .schedule-shifts{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .schedule-shift{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #293a50;border-radius:8px;overflow-wrap:anywhere}
 .schedule-shift span{display:block;margin:2px 0;color:#aebed2}
@@ -42,5 +75,5 @@
 #nav select{width:auto}
 .error{color:#ffb4ab}
 td,th{overflow-wrap:anywhere}
-@media(max-width:600px){header,nav,main{padding:14px}header{gap:10px}input,textarea,select{font-size:16px}.card{padding:14px}.form-actions button,.schedule-controls button{flex:1 1 auto}.shift-dates,.schedule-day{grid-template-columns:1fr}.schedule-day{gap:6px}}
+@media(max-width:600px){header,nav,main{padding:14px}header{gap:10px}input,textarea,select{font-size:16px}.card{padding:14px}.form-actions button,.schedule-controls button{flex:1 1 auto}.shift-dates{grid-template-columns:1fr}.board-panel{padding:0}.board-heading{padding:14px}.schedule-board thead th:first-child,.schedule-board tbody th{width:100px}.board-shift button{min-height:44px}}
 </style></head><body><header><b>◈ SENTINEL OPERATIONS</b><button class="primary" data-launch>Open demo</button></header><section id="site"><main><div class="hero"><small>THE SECURITY OPERATIONS PLATFORM</small><h1>Run your security company from one command center.</h1><p>Scheduling, officer accountability, reporting, compliance and AI-assisted employee development in one platform.</p><button class="primary" data-launch>Explore interactive demo</button></div><div class="grid" id="features"></div><h2 style="margin-top:40px">Simple monthly pricing</h2><div class="grid" id="pricing"></div></main></section><section id="app"><nav id="nav" aria-label="Demo modules"></nav><main id="content"></main></section><footer>Sentinel Operations · Local prototype · Fictional data · No live AI or authentication</footer><script type="module" src="./app.js"></script></body></html>
