@@ -1,7 +1,8 @@
 import {
-  addDirectoryRecord, commitRecords, openRecords, readReference, referenceDirectory, saveShift, schemas, unassigned,
+  addDirectoryRecord, commitRecords, officerQualifications, officerStatuses, openRecords,
+  readOfficerQualifications, readOfficerStatus, readReference, referenceDirectory, saveShift, schemas, unassigned,
 } from './records.js';
-import { addCalendarDays, getWeekSchedule, getWeekStart } from './week-schedule.js';
+import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart } from './week-schedule.js';
 
 const descriptions = {
   Overview: 'Live operational overview',
@@ -147,13 +148,19 @@ function schedulePanel() {
     </div>
     <p id="schedule-status" class="schedule-status" role="status" tabindex="-1"></p>
   </section>
+  <details id="staffing-coverage" class="card coverage-panel" open>
+    <summary id="coverage-heading">Staffing coverage by day and site</summary>
+    <div id="coverage-results"></div>
+  </details>
   <div id="schedule-results"></div><div id="record-editor"></div>`;
 }
 
 function renderSchedule() {
   const results = content.querySelector('#schedule-results');
   const weekNav = content.querySelector('#schedule-week-nav');
+  const coverage = content.querySelector('#staffing-coverage');
   weekNav.hidden = schedule.view !== 'week';
+  coverage.hidden = weekNav.hidden;
   if (schedule.view === 'all') {
     results.innerHTML = recordTable('Scheduling', row => !schedule.unassignedOnly || row[1] === null);
     return;
@@ -161,8 +168,11 @@ function renderSchedule() {
 
   weekNav.querySelector('[data-action="previous-week"]').disabled = schedule.weekStart === firstWeek;
   weekNav.querySelector('[data-action="next-week"]').disabled = schedule.weekStart === lastWeek;
-  const { days, undated } = getWeekSchedule(store.db.Scheduling, schedule.weekStart, schedule.unassignedOnly);
+  const fullWeek = getWeekSchedule(store.db.Scheduling, schedule.weekStart);
+  const { days, undated } = schedule.unassignedOnly
+    ? getWeekSchedule(store.db.Scheduling, schedule.weekStart, true) : fullWeek;
   const range = weekFormat.formatRange(new Date(days[0].date), new Date(days[6].date));
+  coverage.querySelector('#coverage-results').innerHTML = coverageSummary(fullWeek.days, range);
   const daily = days.map(({ date, shifts }, index) => `<section class="schedule-day" aria-labelledby="schedule-day-${index}">
     <h4 id="schedule-day-${index}">${esc(dayFormat.format(new Date(date)))}</h4>
     ${shifts.length ? shiftList(shifts) : '<p>No shifts</p>'}
@@ -171,6 +181,31 @@ function renderSchedule() {
     <h3 id="schedule-week" aria-live="polite">${esc(range)}</h3>${daily}
   </section>${undated.length ? `<section class="card schedule-undated" aria-labelledby="schedule-undated">
     <h3 id="schedule-undated">Undated shifts</h3>${shiftList(undated)}</section>` : ''}`;
+}
+
+function coverageSummary(days, range) {
+  const { Sites, Officers } = store.db;
+  const coverage = getStaffingCoverage(days, Sites, Officers);
+  if (!coverage.length) return `<p>No dated shifts for ${esc(range)}.</p>`;
+
+  const nameCounts = new Map();
+  for (const site of Sites) {
+    const name = site.values[0];
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const rows = coverage.map(({ date, siteId, siteName, assigned, unassigned, unresolved }) => {
+    const location = nameCounts.get(siteName) > 1 ? `${siteName} (${siteId})` : siteName;
+    return `<tr><td>${esc(dayFormat.format(new Date(date)))}</td><td>${esc(location)}</td>
+      <td>${assigned}</td><td>${unassigned}</td><td>${unresolved}</td></tr>`;
+  }).join('');
+  return `<p>${esc(range)} · All scheduled assignments. Overnight shifts count on each day they cover.
+    Needs review means an older shift has an unresolved officer.</p>
+    <div class="scroll" role="region" aria-labelledby="coverage-heading" tabindex="0">
+      <table class="coverage-table"><thead><tr>
+        <th scope="col">Day</th><th scope="col">Site</th><th scope="col">Assigned</th>
+        <th scope="col">Unassigned</th><th scope="col">Needs review</th>
+      </tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
 }
 
 function shiftList(shifts) {
@@ -197,6 +232,7 @@ function recordTable(module, include = () => true) {
       const value = values[position];
       if (referenceDirectory(field)) return `<td>${esc(value === null ? 'Unassigned' : value.label)}</td>`;
       if (field === 'Shift') return `<td>${shiftSummary(value)}</td>`;
+      if (module === 'Officers' && field === 'Qualifications') return `<td>${esc(value.join(', '))}</td>`;
       return `<td>${esc(value)}</td>`;
     });
     if (directory) {
@@ -239,11 +275,14 @@ function renderEditor(focus = false) {
   const previous = entities[module] ? record?.values : record;
   const fields = schemas[module].map((field, index) => {
     if (field === 'Shift') return shiftFields(previous?.[index]);
+    if (module === 'Officers' && field === 'Qualifications') return qualificationPicker(previous?.[index]);
     const attributes = `id="entry-f${index}" name="f${index}"`;
     const directory = referenceDirectory(field);
     let control;
     if (directory) {
       control = referenceSelect(module, field, directory, attributes, previous?.[index]);
+    } else if (module === 'Officers' && field === 'Status') {
+      control = officerStatusSelect(attributes, previous?.[index]);
     } else if (['Original notes', 'Evidence', 'Review draft'].includes(field)) {
       control = `<textarea ${attributes} ${field === 'Review draft' ? '' : 'required'}></textarea>`;
     } else {
@@ -264,7 +303,7 @@ function renderEditor(focus = false) {
   const form = editor.querySelector('form');
   if (previous) {
     schemas[module].forEach((field, index) => {
-      if (field === 'Shift') return;
+      if (field === 'Shift' || (module === 'Officers' && field === 'Qualifications')) return;
       const value = previous[index];
       if (referenceDirectory(field)) {
         form.elements[`f${index}`].value = value === null ? unassigned : value.id;
@@ -277,6 +316,26 @@ function renderEditor(focus = false) {
     editor.scrollIntoView({ block: 'nearest' });
     form.elements.f0.focus({ preventScroll: true });
   }
+}
+
+function qualificationPicker(selected = []) {
+  const choices = [...new Set([...officerQualifications, ...selected])];
+  return `<details class="qualification-picker">
+    <summary>Qualifications <small id="selected-qualifications" aria-live="polite">${selected.length} selected</small></summary>
+    <fieldset><legend>Select all that apply</legend>
+      ${choices.map(choice => `<label>
+        <input type="checkbox" name="officer-qualification" value="${esc(choice)}" ${selected.includes(choice) ? 'checked' : ''}>
+        <span>${esc(choice)}${officerQualifications.includes(choice) ? '' : ' (saved)'}</span>
+      </label>`).join('')}
+    </fieldset>
+  </details>`;
+}
+
+function officerStatusSelect(attributes, previous) {
+  const choices = previous && !officerStatuses.includes(previous) ? [...officerStatuses, previous] : officerStatuses;
+  return `<select ${attributes} required><option value="" disabled selected>Select a status</option>
+    ${choices.map(status => `<option value="${esc(status)}">${esc(status)}${officerStatuses.includes(status) ? '' : ' (saved)'}</option>`).join('')}
+  </select>`;
 }
 
 function shiftFields(shift) {
@@ -321,6 +380,11 @@ function displayError(id, error) {
 }
 
 content.addEventListener('change', event => {
+  if (event.target.name === 'officer-qualification') {
+    const count = event.target.form.querySelectorAll('input[name="officer-qualification"]:checked').length;
+    event.target.form.querySelector('#selected-qualifications').textContent = `${count} selected`;
+    return;
+  }
   if (event.target.id === 'schedule-view') {
     schedule.view = event.target.value;
   } else if (event.target.id === 'schedule-assignment') {
@@ -346,7 +410,16 @@ content.addEventListener('submit', event => {
       const values = [...(previous ?? [])];
       schemas[module].forEach((field, position) => {
         if (field === 'Shift') return;
+        if (module === 'Officers' && field === 'Qualifications') {
+          const selected = new FormData(form).getAll('officer-qualification');
+          values[position] = readOfficerQualifications(selected, previous?.[position]);
+          return;
+        }
         const input = form.elements[`f${position}`].value;
+        if (module === 'Officers' && field === 'Status') {
+          values[position] = readOfficerStatus(input, previous?.[position]);
+          return;
+        }
         const directory = referenceDirectory(field);
         if (directory) {
           values[position] = readReference(db, directory, field, module, input, previous?.[position]);

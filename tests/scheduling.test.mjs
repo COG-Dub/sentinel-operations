@@ -43,7 +43,8 @@ test('migrates version 1 without guessing dates and preserves the original text 
   const store = openRecords();
   const legacyText = versionOne.Scheduling[0][2];
   assert.equal(store.readOnly, false);
-  assert.equal(store.db.schemaVersion, 2);
+  assert.equal(store.db.schemaVersion, 3);
+  assert.deepEqual(store.db.Officers[0].values, ['Avery', ['Armed'], 'Active']);
   assert.deepEqual(store.db.Scheduling[0], [site, officer, { legacyText }, metadata]);
   assert.deepEqual(store.db.Timekeeping, versionOne.Timekeeping);
   assert.deepEqual(JSON.parse(saved), versionOne);
@@ -87,7 +88,7 @@ test('rejects cross-site overlaps for the same officer ID and allows adjacent sh
   const store = openRecords();
   const [firstSite, secondSite] = store.db.Sites.map(reference);
   const officer = reference(store.db.Officers[0]);
-  commitRecords(store, db => addDirectoryRecord(db, 'Officers', [officer.label, 'Unarmed', 'Active']));
+  commitRecords(store, db => addDirectoryRecord(db, 'Officers', [officer.label, ['Unarmed'], 'Active']));
   const duplicateName = reference(store.db.Officers.at(-1));
   const start = '2027-06-01T22:00';
   const end = '2027-06-02T06:00';

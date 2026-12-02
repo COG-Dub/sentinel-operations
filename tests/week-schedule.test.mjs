@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addCalendarDays, getWeekSchedule, getWeekStart } from '../week-schedule.js';
+import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart } from '../week-schedule.js';
 
 const site = { id: 'site-1', label: 'Warehouse' };
 const officer = { id: 'officer-2', label: 'Avery' };
@@ -86,4 +86,48 @@ test('shows all undated shifts separately and applies the Unassigned filter to b
   const unassigned = getWeekSchedule(rows, '2028-04-03', true);
   assert.deepEqual(unassigned.days[0].shifts, [{ record: rows[1], index: 1 }]);
   assert.deepEqual(unassigned.undated, [{ record: rows[2], index: 2 }]);
+});
+
+test('groups coverage by stable site IDs and sorts each day by current name and ID', () => {
+  const rows = [
+    [{ id: 'site-4', label: 'Former warehouse name' }, officer, { start: '2028-04-03T06:00', end: '2028-04-03T08:00' }],
+    [{ id: 'site-2', label: 'Different recorded name' }, null, { start: '2028-04-03T07:00', end: '2028-04-03T09:00' }],
+    [{ id: 'site-4', label: 'Another warehouse name' }, null, { start: '2028-04-03T09:00', end: '2028-04-03T11:00' }],
+    [{ id: 'site-5', label: 'Annex' }, officer, { start: '2028-04-03T10:00', end: '2028-04-03T12:00' }],
+  ];
+  const sites = [
+    { id: 'site-4', values: ['Warehouse'] },
+    { id: 'site-2', values: ['Warehouse'] },
+  ];
+  const { days } = getWeekSchedule(rows, '2028-04-03');
+
+  const officers = [{ id: officer.id, values: [officer.label] }];
+
+  assert.deepEqual(getStaffingCoverage(days, sites, officers), [
+    { date: '2028-04-03', siteId: 'site-5', siteName: 'Annex', assigned: 1, unassigned: 0, unresolved: 0 },
+    { date: '2028-04-03', siteId: 'site-2', siteName: 'Warehouse', assigned: 0, unassigned: 1, unresolved: 0 },
+    { date: '2028-04-03', siteId: 'site-4', siteName: 'Warehouse', assigned: 1, unassigned: 1, unresolved: 0 },
+  ]);
+});
+
+test('counts overnight shifts by day and distinguishes archived assignments from unresolved ones', () => {
+  const unresolved = { id: 'officer-7', label: 'Avery' };
+  const rows = [
+    shift('2028-04-03T22:00', '2028-04-04T06:00'),
+    shift('2028-04-03T22:00', '2028-04-04T00:00', null),
+    shift('2028-04-03T22:00', '2028-04-04T06:00', unresolved),
+    [site, null, { legacyText: 'Night' }],
+  ];
+  const { days } = getWeekSchedule(rows, '2028-04-03');
+  const sites = [{ id: site.id, values: [site.label] }];
+  const officers = [
+    { id: officer.id, values: [officer.label], archived: true, unresolved: false },
+    { id: unresolved.id, values: [unresolved.label], archived: true, unresolved: true },
+  ];
+
+  assert.deepEqual(getStaffingCoverage(days, sites, officers), [
+    { date: '2028-04-03', siteId: site.id, siteName: site.label, assigned: 1, unassigned: 1, unresolved: 1 },
+    { date: '2028-04-04', siteId: site.id, siteName: site.label, assigned: 1, unassigned: 0, unresolved: 1 },
+  ]);
+  assert.deepEqual(getStaffingCoverage(getWeekSchedule(rows.slice(-1), '2028-04-03').days, sites, officers), []);
 });

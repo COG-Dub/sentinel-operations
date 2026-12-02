@@ -46,3 +46,33 @@ export function getWeekSchedule(rows, weekStart, unassignedOnly = false) {
 
   return { days, undated };
 }
+
+export function getStaffingCoverage(days, sites, officers) {
+  const siteNames = new Map(sites.map(site => [site.id, site.values[0]]));
+  const unresolvedOfficers = new Set(officers.filter(officer => officer.unresolved).map(officer => officer.id));
+
+  return days.flatMap(({ date, shifts }) => {
+    const bySite = new Map();
+    for (const { record: [site, officer] } of shifts) {
+      let counts = bySite.get(site.id);
+      if (!counts) {
+        counts = {
+          date,
+          siteId: site.id,
+          siteName: siteNames.get(site.id) || site.label,
+          assigned: 0,
+          unassigned: 0,
+          unresolved: 0,
+        };
+        bySite.set(site.id, counts);
+      }
+
+      if (officer === null) counts.unassigned += 1;
+      else if (unresolvedOfficers.has(officer.id)) counts.unresolved += 1;
+      else counts.assigned += 1;
+    }
+
+    return [...bySite.values()].sort((left, right) => left.siteName.localeCompare(right.siteName, 'en')
+      || left.siteId.localeCompare(right.siteId, 'en'));
+  });
+}
