@@ -47,6 +47,24 @@ export function getWeekSchedule(rows, weekStart, unassignedOnly = false) {
   return { days, undated };
 }
 
+export function groupScheduleEntries(entries) {
+  const groups = new Map();
+  const visible = [];
+  for (const { record, index } of entries) {
+    const [, officer, { staffingGroup }] = record;
+    const group = groups.get(staffingGroup);
+    if (group) {
+      group.officers.push(officer);
+      continue;
+    }
+
+    const entry = { record, index, officers: [officer] };
+    visible.push(entry);
+    if (staffingGroup) groups.set(staffingGroup, entry);
+  }
+  return visible;
+}
+
 function coverageRow(date, siteId, siteName, target = null) {
   return {
     date,

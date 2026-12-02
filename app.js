@@ -1,9 +1,10 @@
 import {
-  addDirectoryRecord, commitRecords, officerQualifications, officerStatuses, openRecords,
-  readOfficerQualifications, readOfficerStatus, readReference, referenceDirectory, saveShift,
-  schemas, setSiteStaffingTarget, unassigned,
+  addDirectoryRecord, commitRecords, deleteStaffedShift, getRequiredOfficerSlots, getShiftAssignments,
+  maxStaffingSlots, officerQualifications, officerStatuses, openRecords, readOfficerQualifications,
+  readOfficerStatus, readReference, referenceDirectory, saveStaffedShift, schemas, setOfficerJobTitle,
+  setSiteStaffingTarget, unassigned,
 } from './records.js';
-import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart } from './week-schedule.js';
+import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart, groupScheduleEntries } from './week-schedule.js';
 
 const descriptions = {
   Overview: 'Live operational overview',
@@ -215,11 +216,11 @@ function coverageSummary(days, range) {
 }
 
 function shiftList(shifts) {
-  return `<ul class="schedule-shifts">${shifts.map(({ record, index }) => {
-    const [site, officer, shift] = record;
+  return `<ul class="schedule-shifts">${groupScheduleEntries(shifts).map(({ record, index, officers }) => {
+    const [site, , shift] = record;
     return `<li class="schedule-shift">
       <div><strong>${esc(site.label)}</strong>
-        <span class="${officer === null ? 'schedule-unassigned' : ''}">${esc(officer === null ? 'Unassigned' : officer.label)}</span>
+        <span class="${officers.every(officer => officer === null) ? 'schedule-unassigned' : ''}">${esc(officerSummary(officers))}</span>
         <div>${shiftSummary(shift)}</div>
       </div>
       ${rowActions('Scheduling', record, index)}
@@ -227,22 +228,33 @@ function shiftList(shifts) {
   }).join('')}</ul>`;
 }
 
+function officerSummary(officers) {
+  const labels = officers.filter(Boolean).map(officer => officer.label);
+  const openSlots = officers.length - labels.length;
+  if (openSlots) labels.push(officers.length === 1 ? 'Unassigned' : `${openSlots} unassigned`);
+  return labels.join(', ');
+}
+
 function recordTable(module, include = () => true) {
   const fields = schemas[module];
   const directory = entities[module];
-  const headings = [...fields, ...(module === 'Sites' ? ['Daily staffing target'] : []),
+  const detailHeading = { Sites: 'Officers required', Officers: 'Job title' }[module];
+  const headings = [...fields, ...(detailHeading ? [detailHeading] : []),
     ...(directory ? ['ID', 'Directory status'] : []), 'Actions'];
-  const rows = store.db[module].flatMap((record, index) => {
-    if (!include(record)) return [];
+  const entries = store.db[module].flatMap((record, index) => include(record) ? [{ record, index }] : []);
+  const visible = module === 'Scheduling' ? groupScheduleEntries(entries) : entries;
+  const rows = visible.map(({ record, index, officers }) => {
     const values = directory ? record.values : record;
     const cells = fields.map((field, position) => {
       const value = values[position];
+      if (module === 'Scheduling' && field === 'Officer') return `<td>${esc(officerSummary(officers))}</td>`;
       if (referenceDirectory(field)) return `<td>${esc(value === null ? 'Unassigned' : value.label)}</td>`;
       if (field === 'Shift') return `<td>${shiftSummary(value)}</td>`;
       if (module === 'Officers' && field === 'Qualifications') return `<td>${esc(value.join(', '))}</td>`;
       return `<td>${esc(value)}</td>`;
     });
     if (module === 'Sites') cells.push(`<td>${esc(record.dailyStaffingTarget ?? 'Not set')}</td>`);
+    if (module === 'Officers') cells.push(`<td>${esc(record.jobTitle ?? '')}</td>`);
     if (directory) {
       const status = record.unresolved ? 'Legacy reference' : record.archived ? 'Archived' : 'Available';
       cells.push(`<td>${esc(record.id)}</td>`, `<td>${status}</td>`);
@@ -283,6 +295,7 @@ function renderEditor(focus = false) {
   const previous = entities[module] ? record?.values : record;
   const fields = schemas[module].map((field, index) => {
     if (field === 'Shift') return shiftFields(previous?.[index]);
+    if (module === 'Scheduling' && field === 'Officer') return '<div id="shift-officer-fields"></div>';
     if (module === 'Officers' && field === 'Qualifications') return qualificationPicker(previous?.[index]);
     const attributes = `id="entry-f${index}" name="f${index}"`;
     const directory = referenceDirectory(field);
@@ -300,14 +313,13 @@ function renderEditor(focus = false) {
   }).join('');
   const performance = module === 'Performance' ? `<p>Draft generator uses only supplied evidence.
     Supervisor must verify and approve separately.</p><button type="button" data-action="draft">Generate review template</button>` : '';
-  const siteTarget = module === 'Sites' ? `<label for="site-staffing-target">Daily staffing target</label>
-    <input id="site-staffing-target" name="site-staffing-target" type="number" inputmode="numeric" min="0" step="1"
-      max="${Number.MAX_SAFE_INTEGER}" aria-describedby="staffing-target-help" value="${esc(record?.dailyStaffingTarget)}">
-    <small id="staffing-target-help">Minimum number of distinct scheduled officers each day. Leave blank to skip the target.</small>` : '';
+  const siteTarget = module === 'Sites' ? staffingRequirementSelect(record?.dailyStaffingTarget) : '';
+  const jobTitle = module === 'Officers' ? `<label for="officer-job-title">Job title</label>
+    <input id="officer-job-title" name="officer-job-title" maxlength="120" value="${esc(record?.jobTitle)}">` : '';
   const editor = content.querySelector('#record-editor');
   editor.innerHTML = `<section class="card entry-card" aria-labelledby="editor-heading">
     <h3 id="editor-heading">${record ? 'Edit record' : 'Add record'}</h3>
-    <form id="entry">${fields}${siteTarget}${performance}
+    <form id="entry">${fields}${siteTarget}${jobTitle}${performance}
       <p id="form-error" class="error" role="alert" hidden></p>
       <div class="form-actions"><button class="primary" type="submit">Save record</button>
       ${record ? '<button type="button" data-action="cancel">Cancel</button>' : ''}</div>
@@ -315,7 +327,8 @@ function renderEditor(focus = false) {
   const form = editor.querySelector('form');
   if (previous) {
     schemas[module].forEach((field, index) => {
-      if (field === 'Shift' || (module === 'Officers' && field === 'Qualifications')) return;
+      if (field === 'Shift' || (module === 'Scheduling' && field === 'Officer')
+        || (module === 'Officers' && field === 'Qualifications')) return;
       const value = previous[index];
       if (referenceDirectory(field)) {
         form.elements[`f${index}`].value = value === null ? unassigned : value.id;
@@ -324,10 +337,43 @@ function renderEditor(focus = false) {
       }
     });
   }
+  if (module === 'Scheduling') renderShiftOfficers(form);
   if (focus) {
     editor.scrollIntoView({ block: 'nearest' });
     form.elements.f0.focus({ preventScroll: true });
   }
+}
+
+function staffingRequirementSelect(target) {
+  const options = Array.from({ length: maxStaffingSlots + 1 }, (_, number) =>
+    `<option value="${number}" ${target === number ? 'selected' : ''}>${number}</option>`).join('');
+  const legacy = target > maxStaffingSlots
+    ? `<option value="keep" selected>Keep saved target of ${esc(target)}</option>` : '';
+  return `<label for="site-staffing-target">Officers required</label>
+    <select id="site-staffing-target" name="site-staffing-target" aria-describedby="staffing-target-help">
+      <option value="">Not set</option>${options}${legacy}
+    </select>
+    <small id="staffing-target-help">Sets the daily staffing target and the number of officer positions on new shifts.
+      Choose Not set to skip the target. Sites with no target or a target of zero start with one position.</small>`;
+}
+
+function renderShiftOfficers(form) {
+  const container = form.querySelector('#shift-officer-fields');
+  const selections = [...container.querySelectorAll('select')].map(control => control.value);
+  const assignments = getShiftAssignments(store.db.Scheduling, editing);
+  const site = store.db.Sites.find(record => record.id === form.elements.f0.value);
+  const count = assignments.length || getRequiredOfficerSlots(site);
+  const fields = Array.from({ length: count }, (_, position) => {
+    const id = `shift-officer-${position + 1}`;
+    const previous = assignments[position]?.record[1];
+    const control = referenceSelect('Scheduling', 'Officer', 'Officers', `id="${id}" name="shift-officer"`, previous);
+    return `<div><label for="${id}">${count === 1 ? 'Officer' : `Officer ${position + 1}`}</label>${control}</div>`;
+  }).join('');
+  container.innerHTML = count === 1 ? fields : `<fieldset class="shift-officer-group">
+    <legend>Officer assignments</legend><div class="shift-officer-grid">${fields}</div></fieldset>`;
+  container.querySelectorAll('select').forEach((control, position) => {
+    control.value = selections[position] ?? assignments[position]?.record[1]?.id ?? unassigned;
+  });
 }
 
 function qualificationPicker(selected = []) {
@@ -392,6 +438,10 @@ function displayError(id, error) {
 }
 
 content.addEventListener('change', event => {
+  if (currentModule === 'Scheduling' && event.target.id === 'entry-f0') {
+    renderShiftOfficers(event.target.form);
+    return;
+  }
   if (event.target.name === 'officer-qualification') {
     const count = event.target.form.querySelectorAll('input[name="officer-qualification"]:checked').length;
     event.target.form.querySelector('#selected-qualifications').textContent = `${count} selected`;
@@ -414,14 +464,22 @@ content.addEventListener('submit', event => {
   const form = event.target;
   const module = currentModule;
   const index = editing;
-  let savedShift;
+  let savedShifts;
   try {
     commitRecords(store, db => {
+      if (module === 'Scheduling') {
+        const assignments = getShiftAssignments(db.Scheduling, index);
+        const site = readReference(db, 'Sites', 'Site', module, form.elements.f0.value, assignments[0]?.record[0]);
+        const officers = new FormData(form).getAll('shift-officer').map((value, position) =>
+          readReference(db, 'Officers', 'Officer', module, value, assignments[position]?.record[1]));
+        savedShifts = saveStaffedShift(db, index, site, officers, form.elements['shift-start'].value,
+          form.elements['shift-end'].value);
+        return;
+      }
       const record = index === null ? null : db[module][index];
       const previous = entities[module] ? record?.values : record;
       const values = [...(previous ?? [])];
       schemas[module].forEach((field, position) => {
-        if (field === 'Shift') return;
         if (module === 'Officers' && field === 'Qualifications') {
           const selected = new FormData(form).getAll('officer-qualification');
           values[position] = readOfficerQualifications(selected, previous?.[position]);
@@ -443,27 +501,25 @@ content.addEventListener('submit', event => {
         values[position] = field === 'Name' && input !== previous?.[position] ? input.trim() : input;
       });
 
-      if (module === 'Scheduling') {
-        saveShift(db, index, values, form.elements['shift-start'].value, form.elements['shift-end'].value);
-        savedShift = db.Scheduling[index ?? db.Scheduling.length - 1];
-      } else if (entities[module]) {
+      if (entities[module]) {
         const entry = record ?? addDirectoryRecord(db, module, values);
         if (record) record.values = values;
         if (module === 'Sites') setSiteStaffingTarget(entry, form.elements['site-staffing-target'].value);
+        if (module === 'Officers') setOfficerJobTitle(entry, form.elements['officer-job-title'].value);
       } else if (record) {
         db[module][index] = values;
       } else {
         db[module].push(values);
       }
     });
-    if (savedShift && schedule.view === 'week') {
-      const { days } = getWeekSchedule([savedShift], schedule.weekStart, false);
-      if (!days.some(day => day.shifts.length)) schedule.weekStart = getWeekStart(savedShift[2].start.slice(0, 10));
+    if (savedShifts && schedule.view === 'week') {
+      const { days } = getWeekSchedule(savedShifts, schedule.weekStart, false);
+      if (!days.some(day => day.shifts.length)) schedule.weekStart = getWeekStart(savedShifts[0][2].start.slice(0, 10));
     }
     show(module);
-    if (savedShift) {
+    if (savedShifts) {
       const status = content.querySelector('#schedule-status');
-      status.textContent = schedule.unassignedOnly && savedShift[1] !== null
+      status.textContent = schedule.unassignedOnly && savedShifts.every(row => row[1] !== null)
         ? 'Shift saved. It is hidden by the Unassigned filter.' : 'Shift saved.';
       status.focus();
     }
@@ -522,13 +578,19 @@ Status: Draft; not approved.`;
     }
     return;
   }
-  if (action === 'delete' && !confirm('Delete record?')) return;
+  if (action === 'delete') {
+    const grouped = module === 'Scheduling' && getShiftAssignments(store.db.Scheduling, index).length > 1;
+    if (!confirm(grouped ? 'Delete this shift and all its officer positions?' : 'Delete record?')) return;
+  }
 
   try {
     commitRecords(store, db => {
       const record = db[module][index];
       if (action === 'approve') record[2] = 'Approved';
-      if (action === 'delete') db[module].splice(index, 1);
+      if (action === 'delete') {
+        if (module === 'Scheduling') deleteStaffedShift(db, index);
+        else db[module].splice(index, 1);
+      }
       if (action === 'archive' || action === 'restore') record.archived = action === 'archive';
     });
     show(module);

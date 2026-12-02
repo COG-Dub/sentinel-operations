@@ -43,7 +43,7 @@ test('migrates version 1 without guessing dates and preserves the original text 
   const store = openRecords();
   const legacyText = versionOne.Scheduling[0][2];
   assert.equal(store.readOnly, false);
-  assert.equal(store.db.schemaVersion, 3);
+  assert.equal(store.db.schemaVersion, 4);
   assert.deepEqual(store.db.Officers[0].values, ['Avery', ['Armed'], 'Active']);
   assert.deepEqual(store.db.Scheduling[0], [site, officer, { legacyText }, metadata]);
   assert.deepEqual(store.db.Timekeeping, versionOne.Timekeeping);

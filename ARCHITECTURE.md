@@ -6,7 +6,7 @@ GitHub Pages serves static assets. `index.html` contains the landing page, appli
 
 ## Local records and migration
 
-The `sentinel` local storage key contains one JSON document. The current schema version is `3`. Sites and Officers directory entries contain a stable ID, field values, and archive state. Operational rows remain arrays. A Site or Officer reference holds a directory ID and a snapshot of the recorded label. An unassigned shift stores a null Officer reference.
+The `sentinel` local storage key contains one JSON document. The current schema version is `4`. Sites and Officers directory entries contain a stable ID, field values, and archive state. Officer records can also hold an optional job title. Operational rows remain arrays. A Site or Officer reference holds a directory ID and a snapshot of the recorded label. An unassigned position stores a null Officer reference.
 
 On load, unversioned databases retain their known records and additional data. If a Sites directory has never been created, it is inferred from existing schedules, reports, and patrols. Exact names with a unique directory match are linked to that ID. Historical values with missing or ambiguous matches are linked to archived legacy entries with their original labels. Those legacy entries cannot be assigned to new records. An operator can edit the historical record and explicitly select an active entry. The original saved payload is retained until a successful change persists the migrated database.
 
@@ -20,11 +20,13 @@ Version `2` preserves original free-text shift descriptions as `legacyText`. Bot
 
 Dated shifts use minute-precision local date and time strings with an explicit end date. Validation compares ranges using a shared wall clock, requires the end to be later than the start, and checks overlap by officer ID across sites. A shift that ends exactly when another begins is allowed. Undated and unassigned rows do not enter conflict checks. Before supporting multiple time zones or elapsed-time calculations, the model will need site time zones and explicit handling of daylight-saving transitions.
 
+Version `4` groups positions on a shift using a shared ID. Each position has its own assignment row linked to the same site and time range. The app validates and writes all positions in one change. Weekly and all-shift views display grouped positions together. Existing individual shifts open as individual records. Group edits keep the saved position count, and group deletion removes all its positions.
+
 `week-schedule.js` groups saved shifts into a Monday–Sunday view without modifying storage. A shift appears on every day its time range intersects. A shift ending at midnight belongs to the preceding day. The Unassigned filter uses the null officer reference for both dated and undated rows. The weekly view and all-shift list share the same editor and validation.
 
 The staffing summary uses all dated shifts in the week and groups by stable site ID, displaying the current site name. It counts shifts assigned to a known officer, unassigned shifts, and shifts with unresolved historical references separately.
 
-Sites may have a `dailyStaffingTarget` containing a nonnegative safe integer. This optional field works with version `3` without migrating old records. An omitted field disables target evaluation. Active sites with targets get a summary row for each supported date, including days without shifts. The shortfall is the target minus the count of distinct assigned officer IDs at that site on that date, with a floor of zero. Archived sites retain their targets and are excluded from target evaluation. The summary measures daily scheduled headcount and does not model hourly coverage or attendance.
+Sites may have a `dailyStaffingTarget` containing a nonnegative integer. The site editor offers 0 through 100, and any larger value saved by an older version can be retained. An omitted field disables target evaluation. New shifts use the site's target as the position count, within the range of 1 to 100. Active sites with targets get a summary row for each supported date, including days without shifts. The shortfall is the target minus the count of distinct assigned officer IDs at that site on that date, with a floor of zero. Archived sites retain their targets and are excluded from target evaluation. The summary measures daily scheduled headcount and does not model hourly coverage or attendance.
 
 ## Production boundary
 

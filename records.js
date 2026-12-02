@@ -1,5 +1,7 @@
 const storageKey = 'sentinel';
-const schemaVersion = 3;
+const schemaVersion = 4;
+const maxJobTitleLength = 120;
+export const maxStaffingSlots = 100;
 export const unassigned = 'unassigned';
 export const officerStatuses = ['Active', 'Inactive', 'On Leave', 'Suspended', 'Terminated'];
 export const officerQualifications = ['Armed', 'Unarmed', 'AED/First Aid', 'CPR'];
@@ -51,17 +53,39 @@ function isValidSiteStaffingTarget(target) {
   return Number.isSafeInteger(target) && target >= 0;
 }
 
+export function getRequiredOfficerSlots(site) {
+  return Math.min(maxStaffingSlots, Math.max(1, site?.dailyStaffingTarget ?? 1));
+}
+
 export function setSiteStaffingTarget(site, input) {
   if (input === '') {
     delete site.dailyStaffingTarget;
     return;
   }
+  if (input === 'keep' && isValidSiteStaffingTarget(site.dailyStaffingTarget)
+    && site.dailyStaffingTarget > maxStaffingSlots) return;
 
   const target = typeof input === 'string' && !/\D/.test(input) ? Number(input) : NaN;
-  if (!isValidSiteStaffingTarget(target)) {
-    throw new Error('Use digits only for the daily staffing target, up to 9,007,199,254,740,991. Leave it blank to clear.');
+  if (!isValidSiteStaffingTarget(target) || target > maxStaffingSlots) {
+    throw new Error(`Enter a whole daily staffing target from 0 to ${maxStaffingSlots}, or leave it blank to clear.`);
   }
   site.dailyStaffingTarget = target;
+}
+
+function isValidOfficerJobTitle(title) {
+  return typeof title === 'string' && title.length > 0 && title.length <= maxJobTitleLength && title === title.trim();
+}
+
+export function setOfficerJobTitle(record, input) {
+  const title = typeof input === 'string' ? input.trim() : null;
+  if (title === '') {
+    delete record.jobTitle;
+    return;
+  }
+  if (!isValidOfficerJobTitle(title)) {
+    throw new Error(`Job title must be ${maxJobTitleLength} characters or fewer.`);
+  }
+  record.jobTitle = title;
 }
 
 function migrateLegacy(legacy) {
@@ -155,6 +179,7 @@ function migrateRecords(db) {
   if (db && !Object.hasOwn(db, 'schemaVersion')) db = migrateLegacy(db);
   if (db?.schemaVersion === 1) db = migrateShifts(db);
   if (db?.schemaVersion === 2) db = migrateOfficerDetails(db);
+  if (db?.schemaVersion === 3) db = { ...db, schemaVersion: 4 };
   return db;
 }
 
@@ -195,39 +220,120 @@ function isShiftTime(value) {
 function isValidShift(shift) {
   if (!shift || typeof shift !== 'object' || Array.isArray(shift)) return false;
   const hasLegacyText = Object.hasOwn(shift, 'legacyText');
+  const hasStaffingGroup = Object.hasOwn(shift, 'staffingGroup');
   if (hasLegacyText && typeof shift.legacyText !== 'string') return false;
-  if (!Object.hasOwn(shift, 'start') && !Object.hasOwn(shift, 'end')) return hasLegacyText;
+  if (hasStaffingGroup && (typeof shift.staffingGroup !== 'string' || !shift.staffingGroup.trim())) return false;
+  if (!Object.hasOwn(shift, 'start') && !Object.hasOwn(shift, 'end')) return hasLegacyText && !hasStaffingGroup;
   return isShiftTime(shift.start) && isShiftTime(shift.end) && shift.start < shift.end;
 }
 
-export function saveShift(db, index, values, start, end) {
+export function getShiftAssignments(rows, index) {
+  const record = index === null ? undefined : rows[index];
+  if (!record) return [];
+  const group = record[2].staffingGroup;
+  if (!group) return [{ record, index }];
+
+  const assignments = [];
+  rows.forEach((row, position) => {
+    if (row[2].staffingGroup === group) assignments.push({ record: row, index: position });
+  });
+  return assignments;
+}
+
+function nextStaffingGroup(rows) {
+  const groups = new Set(rows.map(row => row[2].staffingGroup));
+  let number = rows.length + 1;
+  while (groups.has(`staffing-${number}`)) number += 1;
+  return `staffing-${number}`;
+}
+
+export function saveStaffedShift(db, index, site, officers, start, end) {
   if (!isShiftTime(start)) throw new Error('Enter a valid shift start date and time.');
   if (!isShiftTime(end)) throw new Error('Enter a valid shift end date and time.');
   if (end <= start) throw new Error('Shift end must be after the start. For overnight shifts, choose the next date.');
 
-  const [site, officer] = values;
-  if (officer) {
+  const assignments = getShiftAssignments(db.Scheduling, index);
+  if (index !== null && !assignments.length) throw new Error('The shift could not be found.');
+  const siteRecord = db.Sites.find(record => record.id === site?.id);
+  if (!siteRecord || typeof site.label !== 'string'
+    || (siteRecord.archived && siteRecord.id !== assignments[0]?.record[0].id)) {
+    throw new Error('Choose a saved site from the list.');
+  }
+
+  const required = index === null ? getRequiredOfficerSlots(siteRecord) : assignments.length;
+  if (!Array.isArray(officers) || officers.length !== required) {
+    throw new Error(`This shift requires ${required} officer ${required === 1 ? 'slot' : 'slots'}.`);
+  }
+
+  const officerRecords = new Map(db.Officers.map(record => [record.id, record]));
+  const officerIds = new Set();
+  for (const [position, officer] of officers.entries()) {
+    if (officer === null) continue;
+    const record = officerRecords.get(officer?.id);
+    if (!record || typeof officer.label !== 'string'
+      || (record.archived && record.id !== assignments[position]?.record[1]?.id)) {
+      throw new Error(`Choose a saved officer or Unassigned for slot ${position + 1}.`);
+    }
+    if (officerIds.has(record.id)) throw new Error('Assign each officer to only one slot in a shift.');
+    officerIds.add(record.id);
+  }
+
+  if (officerIds.size) {
+    const edited = new Set(assignments.map(assignment => assignment.index));
     // Fixed-width civil timestamps sort in time order. An end may equal the next start.
     const conflict = db.Scheduling.find(([, assigned, shift], otherIndex) => (
-      otherIndex !== index && assigned?.id === officer.id && shift.start
+      !edited.has(otherIndex) && officerIds.has(assigned?.id) && shift.start
       && start < shift.end && shift.start < end
     ));
     if (conflict) {
-      const [conflictSite, , shift] = conflict;
-      throw new Error(`Officer already has an overlapping shift at ${conflictSite.label} from ${shift.start.replace('T', ' ')} to ${shift.end.replace('T', ' ')}.`);
+      const [conflictSite, officer, shift] = conflict;
+      throw new Error(`${officer.label} already has an overlapping shift at ${conflictSite.label} from ${shift.start.replace('T', ' ')} to ${shift.end.replace('T', ' ')}.`);
     }
   }
 
-  const shift = { start, end };
+  const group = officers.length > 1
+    ? assignments[0]?.record[2].staffingGroup ?? nextStaffingGroup(db.Scheduling) : undefined;
+  const records = officers.map((officer, position) => {
+    const previous = assignments[position]?.record;
+    const shift = { ...previous?.[2], start, end };
+    if (group) shift.staffingGroup = group;
+    return [site, officer, shift, ...(previous?.slice(3) ?? [])];
+  });
   if (index === null) {
-    db.Scheduling.push([site, officer, shift]);
-    return;
+    db.Scheduling.push(...records);
+  } else {
+    assignments.forEach((assignment, position) => {
+      db.Scheduling[assignment.index] = records[position];
+    });
   }
+  return records;
+}
 
-  const previous = db.Scheduling[index];
-  if (!previous) throw new Error('The shift could not be found.');
-  if (Object.hasOwn(previous[2], 'legacyText')) shift.legacyText = previous[2].legacyText;
-  db.Scheduling[index] = [site, officer, shift, ...previous.slice(3)];
+export function saveShift(db, index, [site, officer], start, end) {
+  saveStaffedShift(db, index, site, [officer], start, end);
+}
+
+export function deleteStaffedShift(db, index) {
+  const assignments = getShiftAssignments(db.Scheduling, index);
+  for (const assignment of assignments.reverse()) db.Scheduling.splice(assignment.index, 1);
+}
+
+function hasValidStaffingGroups(rows) {
+  const groups = new Map();
+  for (const [site, officer, shift] of rows) {
+    if (!shift.staffingGroup) continue;
+    if (!groups.has(shift.staffingGroup)) {
+      groups.set(shift.staffingGroup, {
+        siteId: site.id, start: shift.start, end: shift.end, size: 0, officerIds: new Set(),
+      });
+    }
+    const group = groups.get(shift.staffingGroup);
+    if (group.siteId !== site.id || group.start !== shift.start || group.end !== shift.end
+      || group.size === maxStaffingSlots || group.officerIds.has(officer?.id)) return false;
+    group.size += 1;
+    if (officer) group.officerIds.add(officer.id);
+  }
+  return [...groups.values()].every(group => group.size > 1);
 }
 
 function isValidDatabase(db) {
@@ -245,6 +351,7 @@ function isValidDatabase(db) {
         || typeof record.archived !== 'boolean'
         || typeof record.unresolved !== 'boolean' || (record.unresolved && !record.archived)) return false;
       if (module === 'Officers' && !isValidOfficerDetails(record.values)) return false;
+      if (module === 'Officers' && Object.hasOwn(record, 'jobTitle') && !isValidOfficerJobTitle(record.jobTitle)) return false;
       if (module === 'Sites' && Object.hasOwn(record, 'dailyStaffingTarget')
         && !isValidSiteStaffingTarget(record.dailyStaffingTarget)) return false;
       ids.add(record.id);
@@ -264,7 +371,7 @@ function isValidDatabase(db) {
     }));
     if (!valid) return false;
   }
-  return true;
+  return hasValidStaffingGroups(db.Scheduling);
 }
 
 export function openRecords() {
@@ -284,7 +391,7 @@ export function commitRecords(store, change) {
   if (store.readOnly) throw new Error('Saved data is unavailable. This demo is read-only.');
   const db = structuredClone(store.db);
   change(db);
-  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference, shift, officer entry, or site staffing target.');
+  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference, shift, staffing group, officer entry, or site staffing target.');
 
   let raw;
   try {

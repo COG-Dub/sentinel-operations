@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { addDirectoryRecord, commitRecords, openRecords, setSiteStaffingTarget } from '../records.js';
+import {
+  addDirectoryRecord, commitRecords, getRequiredOfficerSlots, maxStaffingSlots, openRecords, setSiteStaffingTarget,
+} from '../records.js';
 
 let saved;
 
@@ -30,8 +32,9 @@ test('opens existing version 3 and older records with no target without writing 
     saved = JSON.stringify(existing);
     const store = openRecords();
     assert.equal(store.readOnly, false);
-    assert.equal(store.db.schemaVersion, 3);
+    assert.equal(store.db.schemaVersion, 4);
     assert.deepEqual(store.db.Sites[0], site);
+    assert.equal(getRequiredOfficerSlots(store.db.Sites[0]), 1);
     assert.deepEqual(JSON.parse(saved), existing);
   }
 });
@@ -44,14 +47,30 @@ test('persists site targets, including zero, and removes the property when clear
   });
   assert.equal(openRecords().db.Sites.at(-1).dailyStaffingTarget, 3);
 
-  for (const value of ['0', String(Number.MAX_SAFE_INTEGER)]) {
+  for (const value of ['0', String(maxStaffingSlots)]) {
     commitRecords(store, db => setSiteStaffingTarget(db.Sites.at(-1), value));
-    assert.equal(openRecords().db.Sites.at(-1).dailyStaffingTarget, Number(value));
+    const site = openRecords().db.Sites.at(-1);
+    assert.equal(site.dailyStaffingTarget, Number(value));
+    assert.equal(getRequiredOfficerSlots(site), Math.max(1, Number(value)));
   }
 
   commitRecords(store, db => setSiteStaffingTarget(db.Sites.at(-1), ''));
   assert.equal(Object.hasOwn(openRecords().db.Sites.at(-1), 'dailyStaffingTarget'), false);
   assert.equal(Object.hasOwn(JSON.parse(saved).Sites.at(-1), 'dailyStaffingTarget'), false);
+});
+
+test('keeps legacy targets above the new limit but caps generated slots', () => {
+  const legacy = openRecords().db;
+  legacy.schemaVersion = 3;
+  legacy.Sites[0].dailyStaffingTarget = Number.MAX_SAFE_INTEGER;
+  saved = JSON.stringify(legacy);
+  const store = openRecords();
+  assert.equal(store.readOnly, false);
+  assert.equal(getRequiredOfficerSlots(store.db.Sites[0]), maxStaffingSlots);
+  commitRecords(store, db => setSiteStaffingTarget(db.Sites[0], 'keep'));
+  assert.equal(openRecords().db.Sites[0].dailyStaffingTarget, Number.MAX_SAFE_INTEGER);
+  commitRecords(store, db => setSiteStaffingTarget(db.Sites[0], '3'));
+  assert.equal(openRecords().db.Sites[0].dailyStaffingTarget, 3);
 });
 
 test('preserves site targets, stable IDs, and historical shift references across renames and archive updates', () => {
@@ -76,7 +95,7 @@ test('rejects invalid input and invalid stored targets without overwriting saved
   commitRecords(store, db => setSiteStaffingTarget(db.Sites[0], '2'));
   const original = saved;
 
-  for (const input of ['-1', '-0', '+1', '1.5', '1e3', '0x10', '1,000', '1\n', ' 2 ', '9007199254740992', null, 2]) {
+  for (const input of ['-1', '-0', '+1', '1.5', '1e3', '0x10', '1,000', '1\n', ' 2 ', '101', '9007199254740992', 'keep', null, 2]) {
     assert.throws(() => commitRecords(store, db => {
       db.Sites[0].values[0] = 'Failed rename';
       setSiteStaffingTarget(db.Sites[0], input);

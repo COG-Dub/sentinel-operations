@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a site staffing dropdown with values up to 100. New shifts offer an officer dropdown for each required position, with group editing and conflict checks.
+- Added an optional job title to Officer Management.
 - Added optional daily staffing targets to site records. The weekly summary flags days below target, including days without shifts, and counts each assigned officer once per site and day.
 - Added a weekly staffing summary by day and site for assigned, unassigned, and unresolved shifts.
 - Added an officer status dropdown and a multi-select qualifications dropdown. Existing saved values are preserved during migration.
