@@ -16,11 +16,15 @@ Open <http://localhost:8000/> and select **Open demo**. Use a current browser wi
 
 In the Management or Supervisor demo view, open **Sites** or **Officers** to add, edit, archive, or restore entries. Active directory entries are available in the relevant operational forms. Archived entries stay linked to their historical records. Scheduling also offers **Unassigned**.
 
+When adding or editing an officer, pick a **Status** and open **Qualifications** to check all that apply. An officer can have both **Armed** and **AED/First Aid**, for example. The status records employment information. Use the separate archive action to remove an officer from the available directory.
+
 Saved records are specific to the browser profile and origin. A legacy database is converted in memory when opened and written in the new format on the first successful save. Use fictional data in this prototype. Demo role selection, the client view, and rule-based drafts provide no authentication, access isolation, or live AI.
 
 ## Schedule a shift
 
 **Scheduling** opens to the current Monday–Sunday week. Use **Previous week**, **This week**, or **Next week** to navigate. Choose **Unassigned** from the **Assignment** filter to find open shifts, or switch **Schedule view** to **All shifts** for the full list.
+
+**Staffing coverage by day and site** counts scheduled shifts with an officer, shifts listed as Unassigned, and older shifts with an unresolved officer. It covers the full selected week regardless of the shift list filter. Overnight shifts count on each day they cover, and undated shifts are shown separately. The counts describe scheduled assignments. There are no staffing targets or attendance checks in this summary.
 
 Use **Add shift** or a shift's **Edit** button to select a location from the **Site** dropdown and a saved officer or **Unassigned** from the **Officer** dropdown. Enter the start and end dates and times. For an overnight shift, set the end date to the following day. Overnight shifts appear on both days they cover. An officer can have back-to-back shifts, but overlapping assignments for the same officer are blocked across all sites. Unassigned shifts can overlap.
 

@@ -1,9 +1,11 @@
 const storageKey = 'sentinel';
-const schemaVersion = 2;
+const schemaVersion = 3;
 export const unassigned = 'unassigned';
+export const officerStatuses = ['Active', 'Inactive', 'On Leave', 'Suspended', 'Terminated'];
+export const officerQualifications = ['Armed', 'Unarmed', 'AED/First Aid', 'CPR'];
 
 export const schemas = {
-  Officers: ['Name', 'Qualification', 'Status'],
+  Officers: ['Name', 'Qualifications', 'Status'],
   Sites: ['Name'],
   Scheduling: ['Site', 'Officer', 'Shift'],
   Timekeeping: ['Officer', 'Hours', 'Approval'],
@@ -94,13 +96,13 @@ function migrateLegacy(legacy) {
       return values;
     });
   }
-  return migrateShifts(db);
+  return { ...db, schemaVersion: 1 };
 }
 
 function migrateShifts(db) {
   return {
     ...db,
-    schemaVersion,
+    schemaVersion: 2,
     Scheduling: db.Scheduling.map(row => {
       if (!Array.isArray(row)) throw new Error('Unsupported legacy shift');
       const values = [...row];
@@ -108,6 +110,60 @@ function migrateShifts(db) {
       return values;
     }),
   };
+}
+
+function migrateQualifications(value) {
+  if (value == null || value === '') return [];
+  if (typeof value !== 'string') throw new Error('Unsupported legacy officer qualifications');
+
+  const tokens = value.split(/[,;]/).map(token => token.trim());
+  if (tokens.length > 1 && tokens.every(token => officerQualifications.includes(token))) {
+    return [...new Set(tokens)];
+  }
+  return [value];
+}
+
+function migrateOfficerDetails(db) {
+  return {
+    ...db,
+    schemaVersion: 3,
+    Officers: db.Officers.map(record => {
+      const [name, qualification, status, ...extra] = record.values;
+      return { ...record, values: [name, migrateQualifications(qualification), status ?? '', ...extra] };
+    }),
+  };
+}
+
+function migrateRecords(db) {
+  if (db && !Object.hasOwn(db, 'schemaVersion')) db = migrateLegacy(db);
+  if (db?.schemaVersion === 1) db = migrateShifts(db);
+  if (db?.schemaVersion === 2) db = migrateOfficerDetails(db);
+  return db;
+}
+
+export function readOfficerQualifications(selections, previous = []) {
+  if (!Array.isArray(selections) || !selections.length) throw new Error('Select at least one qualification.');
+  const selected = [...new Set(selections)];
+  const allowed = new Set([...officerQualifications, ...previous]);
+  if (!selected.every(value => typeof value === 'string' && value.trim() && allowed.has(value))) {
+    throw new Error('Choose qualifications from the list.');
+  }
+  return selected;
+}
+
+export function readOfficerStatus(selection, previous) {
+  if (typeof selection !== 'string' || !selection.trim()
+    || (!officerStatuses.includes(selection) && selection !== previous)) {
+    throw new Error('Choose a status from the list.');
+  }
+  return selection;
+}
+
+function isValidOfficerDetails(values) {
+  const [, qualifications, status] = values;
+  if (!Array.isArray(qualifications) || typeof status !== 'string') return false;
+  const unique = new Set(qualifications);
+  return unique.size === qualifications.length && [...unique].every(value => typeof value === 'string');
 }
 
 function isShiftTime(value) {
@@ -171,6 +227,7 @@ function isValidDatabase(db) {
         || !Array.isArray(record.values) || typeof record.values[0] !== 'string'
         || typeof record.archived !== 'boolean'
         || typeof record.unresolved !== 'boolean' || (record.unresolved && !record.archived)) return false;
+      if (module === 'Officers' && !isValidOfficerDetails(record.values)) return false;
       ids.add(record.id);
       directories[module].add(record.id);
     }
@@ -196,13 +253,11 @@ export function openRecords() {
   try {
     raw = localStorage.getItem(storageKey);
     const saved = raw === null ? demoRecords() : JSON.parse(raw);
-    let db = saved;
-    if (saved && !Object.hasOwn(saved, 'schemaVersion')) db = migrateLegacy(saved);
-    if (saved?.schemaVersion === 1) db = migrateShifts(saved);
+    const db = migrateRecords(saved);
     if (!isValidDatabase(db)) throw new Error('Unsupported local data');
     return { db, raw, readOnly: false };
   } catch {
-    return { db: migrateLegacy(demoRecords()), raw, readOnly: true };
+    return { db: migrateRecords(demoRecords()), raw, readOnly: true };
   }
 }
 
@@ -210,7 +265,7 @@ export function commitRecords(store, change) {
   if (store.readOnly) throw new Error('Saved data is unavailable. This demo is read-only.');
   const db = structuredClone(store.db);
   change(db);
-  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference or shift.');
+  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference, shift, or officer entry.');
 
   let raw;
   try {
