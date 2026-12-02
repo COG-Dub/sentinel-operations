@@ -1,5 +1,5 @@
 const storageKey = 'sentinel';
-const schemaVersion = 1;
+const schemaVersion = 2;
 export const unassigned = 'unassigned';
 
 export const schemas = {
@@ -49,7 +49,7 @@ function migrateLegacy(legacy) {
   if (typeof legacy !== 'object' || legacy === null || Array.isArray(legacy)) {
     throw new Error('Unsupported legacy database');
   }
-  const db = { ...legacy, schemaVersion, Sites: [], Officers: [] };
+  const db = { ...legacy, Sites: [], Officers: [] };
   const rows = module => {
     const saved = legacy[module] ?? [];
     if (!Array.isArray(saved) || !saved.every(row => Array.isArray(row))) {
@@ -94,7 +94,67 @@ function migrateLegacy(legacy) {
       return values;
     });
   }
-  return db;
+  return migrateShifts(db);
+}
+
+function migrateShifts(db) {
+  return {
+    ...db,
+    schemaVersion,
+    Scheduling: db.Scheduling.map(row => {
+      if (!Array.isArray(row)) throw new Error('Unsupported legacy shift');
+      const values = [...row];
+      values[2] = { legacyText: row[2] ?? '' };
+      return values;
+    }),
+  };
+}
+
+function isShiftTime(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
+    || value.startsWith('0000')) return false;
+
+  // Round-trip the calendar components without using the browser's time zone.
+  const date = new Date(`${value}Z`);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 16) === value;
+}
+
+function isValidShift(shift) {
+  if (!shift || typeof shift !== 'object' || Array.isArray(shift)) return false;
+  const hasLegacyText = Object.hasOwn(shift, 'legacyText');
+  if (hasLegacyText && typeof shift.legacyText !== 'string') return false;
+  if (!Object.hasOwn(shift, 'start') && !Object.hasOwn(shift, 'end')) return hasLegacyText;
+  return isShiftTime(shift.start) && isShiftTime(shift.end) && shift.start < shift.end;
+}
+
+export function saveShift(db, index, values, start, end) {
+  if (!isShiftTime(start)) throw new Error('Enter a valid shift start date and time.');
+  if (!isShiftTime(end)) throw new Error('Enter a valid shift end date and time.');
+  if (end <= start) throw new Error('Shift end must be after the start. For overnight shifts, choose the next date.');
+
+  const [site, officer] = values;
+  if (officer) {
+    // Fixed-width civil timestamps sort in time order. An end may equal the next start.
+    const conflict = db.Scheduling.find(([, assigned, shift], otherIndex) => (
+      otherIndex !== index && assigned?.id === officer.id && shift.start
+      && start < shift.end && shift.start < end
+    ));
+    if (conflict) {
+      const [conflictSite, , shift] = conflict;
+      throw new Error(`Officer already has an overlapping shift at ${conflictSite.label} from ${shift.start.replace('T', ' ')} to ${shift.end.replace('T', ' ')}.`);
+    }
+  }
+
+  const shift = { start, end };
+  if (index === null) {
+    db.Scheduling.push([site, officer, shift]);
+    return;
+  }
+
+  const previous = db.Scheduling[index];
+  if (!previous) throw new Error('The shift could not be found.');
+  if (Object.hasOwn(previous[2], 'legacyText')) shift.legacyText = previous[2].legacyText;
+  db.Scheduling[index] = [site, officer, shift, ...previous.slice(3)];
 }
 
 function isValidDatabase(db) {
@@ -119,6 +179,7 @@ function isValidDatabase(db) {
   for (const [module, fields] of Object.entries(schemas)) {
     if (isDirectory(module)) continue;
     const valid = db[module].every(row => Array.isArray(row) && fields.every((field, index) => {
+      if (module === 'Scheduling' && field === 'Shift') return isValidShift(row[index]);
       const directory = referenceDirectory(field);
       if (!directory) return true;
       const value = row[index];
@@ -135,7 +196,9 @@ export function openRecords() {
   try {
     raw = localStorage.getItem(storageKey);
     const saved = raw === null ? demoRecords() : JSON.parse(raw);
-    const db = saved && !Object.hasOwn(saved, 'schemaVersion') ? migrateLegacy(saved) : saved;
+    let db = saved;
+    if (saved && !Object.hasOwn(saved, 'schemaVersion')) db = migrateLegacy(saved);
+    if (saved?.schemaVersion === 1) db = migrateShifts(saved);
     if (!isValidDatabase(db)) throw new Error('Unsupported local data');
     return { db, raw, readOnly: false };
   } catch {
@@ -147,7 +210,7 @@ export function commitRecords(store, change) {
   if (store.readOnly) throw new Error('Saved data is unavailable. This demo is read-only.');
   const db = structuredClone(store.db);
   change(db);
-  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference.');
+  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference or shift.');
 
   let raw;
   try {

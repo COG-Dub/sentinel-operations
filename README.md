@@ -18,9 +18,15 @@ In the Management or Supervisor demo view, open **Sites** or **Officers** to add
 
 Saved records are specific to the browser profile and origin. A legacy database is converted in memory when opened and written in the new format on the first successful save. Use fictional data in this prototype. Demo role selection, the client view, and rule-based drafts provide no authentication, access isolation, or live AI.
 
+## Schedule a shift
+
+In **Scheduling**, select a site and an officer or **Unassigned**, then enter the start and end date and time. For an overnight shift, set the end date to the following day. An officer can have back-to-back shifts, but overlapping assignments for the same officer are blocked across all sites. Unassigned shifts can overlap.
+
+Older shifts keep their original descriptions and appear without dates. Edit a shift and supply both dates to include it in overlap checks. The prototype assumes a shared local clock for all sites. It has no site time zones or daylight-saving transition handling.
+
 ## Verify and deploy
 
-- With Node.js 22.7 or later, run `node --test tests/records.test.mjs` to verify migration and write validation.
+- With Node.js 22.7 or later, run `node --test` to verify migration, reference validation, and scheduling rules.
 - Smoke-test directory management and operational forms on both desktop and a narrow mobile viewport.
 - Test migration with representative legacy browser data in a separate browser profile. Verify records before and after saving and reloading.
 - Run `git diff --check` before committing.

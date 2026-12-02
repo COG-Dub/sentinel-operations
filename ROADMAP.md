@@ -7,11 +7,12 @@ Sentinel Operations is intended to support private security companies with appro
 - Single-page public demo with responsive layouts and role-specific navigation.
 - Local record forms and lists for officers, sites, scheduling, timekeeping, reports, performance, compliance, patrols, and contracts.
 - Stable IDs and archiving for sites and officers, with linked operational dropdowns and migration for existing browser data.
+- Structured local shift dates and times, overnight shifts, and overlap checks for assigned officers.
 - Basic report approval, approved-report demo view, performance review templates, and a rule-based briefing.
 
 ## In progress
 
-- Phase 1 functional prototype. The next increment is richer officer and site profiles and structured shift start and end times with overnight and overlap validation.
+- Phase 1 functional prototype. Richer officer and site profiles, calendar views, and schedule publishing remain open.
 - Timekeeping, incident reporting, daily activity reports, performance reviews, and certification tracking still need complete operational workflows.
 
 ## Planned

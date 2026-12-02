@@ -30,7 +30,7 @@ test('migrates the old prototype and preserves names, other data and unassigned 
   assert.deepEqual(store.db.Scheduling[0], [
     { id: store.db.Sites[0].id, label: 'Warehouse' },
     { id: store.db.Officers[0].id, label: 'Avery' },
-    'Night',
+    { legacyText: 'Night' },
   ]);
   assert.equal(store.db.Scheduling[1][1], null);
   assert.deepEqual(JSON.parse(saved), legacy);

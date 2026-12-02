@@ -1,5 +1,5 @@
 import {
-  addDirectoryRecord, commitRecords, openRecords, readReference, referenceDirectory, schemas, unassigned,
+  addDirectoryRecord, commitRecords, openRecords, readReference, referenceDirectory, saveShift, schemas, unassigned,
 } from './records.js';
 
 const descriptions = {
@@ -117,6 +117,7 @@ function recordTable(module) {
     const cells = fields.map((field, position) => {
       const value = values[position];
       if (referenceDirectory(field)) return `<td>${esc(value === null ? 'Unassigned' : value.label)}</td>`;
+      if (field === 'Shift') return `<td>${shiftSummary(value)}</td>`;
       return `<td>${esc(value)}</td>`;
     });
     if (directory) {
@@ -128,6 +129,16 @@ function recordTable(module) {
   return `<div class="card"><div class="scroll" role="region" aria-label="${module} records" tabindex="0">
     <table><thead><tr>${headings.map(field => `<th scope="col">${field}</th>`).join('')}</tr></thead>
     <tbody>${rows || `<tr><td colspan="${headings.length}">No records yet.</td></tr>`}</tbody></table></div></div>`;
+}
+
+function shiftSummary(shift) {
+  if (!shift.start) {
+    return `${esc(shift.legacyText)}<small class="shift-note">No dates · Excluded from overlap checks</small>`;
+  }
+  const time = value => `<time datetime="${esc(value)}">${esc(value.replace('T', ' '))}</time>`;
+  const original = shift.legacyText
+    ? `<small class="shift-note">Original shift: ${esc(shift.legacyText)}</small>` : '';
+  return `${time(shift.start)} to ${time(shift.end)}${original}`;
 }
 
 function rowActions(module, record, index) {
@@ -148,6 +159,7 @@ function renderEditor(focus = false) {
   const record = editing === null ? null : store.db[module][editing];
   const previous = entities[module] ? record?.values : record;
   const fields = schemas[module].map((field, index) => {
+    if (field === 'Shift') return shiftFields(previous?.[index]);
     const attributes = `id="entry-f${index}" name="f${index}"`;
     const directory = referenceDirectory(field);
     let control;
@@ -173,6 +185,7 @@ function renderEditor(focus = false) {
   const form = editor.querySelector('form');
   if (previous) {
     schemas[module].forEach((field, index) => {
+      if (field === 'Shift') return;
       const value = previous[index];
       if (referenceDirectory(field)) {
         form.elements[`f${index}`].value = value === null ? unassigned : value.id;
@@ -185,6 +198,19 @@ function renderEditor(focus = false) {
     editor.scrollIntoView({ block: 'nearest' });
     form.elements.f0.focus({ preventScroll: true });
   }
+}
+
+function shiftFields(shift) {
+  const fields = [['start', 'Shift start'], ['end', 'Shift end']].map(([key, label]) => (
+    `<div><label for="shift-${key}">${label}</label>
+      <input id="shift-${key}" name="shift-${key}" type="datetime-local" required
+        min="0001-01-01T00:00" max="9999-12-31T23:59"
+        aria-describedby="shift-help" value="${esc(shift?.[key])}"></div>`
+  )).join('');
+  const legacy = shift && !shift.start
+    ? `<p>Original shift: ${esc(shift.legacyText) || 'No description'}</p>` : '';
+  return `<div class="shift-dates">${fields}</div>
+    <p id="shift-help">Enter local dates and times. For overnight shifts, choose the next date for the end.</p>${legacy}`;
 }
 
 function referenceSelect(module, field, directory, attributes, previous) {
@@ -227,6 +253,7 @@ content.addEventListener('submit', event => {
       const previous = entities[module] ? record?.values : record;
       const values = [...(previous ?? [])];
       schemas[module].forEach((field, position) => {
+        if (field === 'Shift') return;
         const input = form.elements[`f${position}`].value;
         const directory = referenceDirectory(field);
         if (directory) {
@@ -239,7 +266,9 @@ content.addEventListener('submit', event => {
         values[position] = field === 'Name' && input !== previous?.[position] ? input.trim() : input;
       });
 
-      if (entities[module]) {
+      if (module === 'Scheduling') {
+        saveShift(db, index, values, form.elements['shift-start'].value, form.elements['shift-end'].value);
+      } else if (entities[module]) {
         if (record) record.values = values;
         else addDirectoryRecord(db, module, values);
       } else if (record) {

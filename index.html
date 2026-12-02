@@ -4,8 +4,11 @@
 .form-actions,.row-actions{display:flex;gap:8px;flex-wrap:wrap}
 .form-actions{margin-top:12px}
 .form-actions button,.row-actions button,#nav button{min-height:44px}
+.shift-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+.shift-dates input{min-width:0;min-height:44px;color-scheme:dark}
+.shift-note{display:block;margin-top:4px}
 #nav select{width:auto}
 .error{color:#ffb4ab}
 td,th{overflow-wrap:anywhere}
-@media(max-width:600px){header,nav,main{padding:14px}header{gap:10px}input,textarea,select{font-size:16px}.card{padding:14px}.form-actions button{flex:1 1 auto}}
+@media(max-width:600px){header,nav,main{padding:14px}header{gap:10px}input,textarea,select{font-size:16px}.card{padding:14px}.form-actions button{flex:1 1 auto}.shift-dates{grid-template-columns:1fr}}
 </style></head><body><header><b>◈ SENTINEL OPERATIONS</b><button class="primary" data-launch>Open demo</button></header><section id="site"><main><div class="hero"><small>THE SECURITY OPERATIONS PLATFORM</small><h1>Run your security company from one command center.</h1><p>Scheduling, officer accountability, reporting, compliance and AI-assisted employee development in one platform.</p><button class="primary" data-launch>Explore interactive demo</button></div><div class="grid" id="features"></div><h2 style="margin-top:40px">Simple monthly pricing</h2><div class="grid" id="pricing"></div></main></section><section id="app"><nav id="nav" aria-label="Demo modules"></nav><main id="content"></main></section><footer>Sentinel Operations · Local prototype · Fictional data · No live AI or authentication</footer><script type="module" src="./app.js"></script></body></html>
