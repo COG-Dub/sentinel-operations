@@ -22,7 +22,9 @@ Dated shifts use minute-precision local date and time strings with an explicit e
 
 `week-schedule.js` groups saved shifts into a Monday–Sunday view without modifying storage. A shift appears on every day its time range intersects. A shift ending at midnight belongs to the preceding day. The Unassigned filter uses the null officer reference for both dated and undated rows. The weekly view and all-shift list share the same editor and validation.
 
-The staffing summary uses all dated shifts in the week and groups by stable site ID, displaying the current site name. It counts shifts assigned to a known officer, unassigned shifts, and shifts with unresolved historical references separately. Coverage means scheduled assignments here. The summary has no labor targets or links to attendance.
+The staffing summary uses all dated shifts in the week and groups by stable site ID, displaying the current site name. It counts shifts assigned to a known officer, unassigned shifts, and shifts with unresolved historical references separately.
+
+Sites may have a `dailyStaffingTarget` containing a nonnegative safe integer. This optional field works with version `3` without migrating old records. An omitted field disables target evaluation. Active sites with targets get a summary row for each supported date, including days without shifts. The shortfall is the target minus the count of distinct assigned officer IDs at that site on that date, with a floor of zero. Archived sites retain their targets and are excluded from target evaluation. The summary measures daily scheduled headcount and does not model hourly coverage or attendance.
 
 ## Production boundary
 

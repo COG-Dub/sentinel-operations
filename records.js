@@ -47,6 +47,23 @@ export function addDirectoryRecord(db, directory, values, unresolved = false) {
   return record;
 }
 
+function isValidSiteStaffingTarget(target) {
+  return Number.isSafeInteger(target) && target >= 0;
+}
+
+export function setSiteStaffingTarget(site, input) {
+  if (input === '') {
+    delete site.dailyStaffingTarget;
+    return;
+  }
+
+  const target = typeof input === 'string' && !/\D/.test(input) ? Number(input) : NaN;
+  if (!isValidSiteStaffingTarget(target)) {
+    throw new Error('Use digits only for the daily staffing target, up to 9,007,199,254,740,991. Leave it blank to clear.');
+  }
+  site.dailyStaffingTarget = target;
+}
+
 function migrateLegacy(legacy) {
   if (typeof legacy !== 'object' || legacy === null || Array.isArray(legacy)) {
     throw new Error('Unsupported legacy database');
@@ -228,6 +245,8 @@ function isValidDatabase(db) {
         || typeof record.archived !== 'boolean'
         || typeof record.unresolved !== 'boolean' || (record.unresolved && !record.archived)) return false;
       if (module === 'Officers' && !isValidOfficerDetails(record.values)) return false;
+      if (module === 'Sites' && Object.hasOwn(record, 'dailyStaffingTarget')
+        && !isValidSiteStaffingTarget(record.dailyStaffingTarget)) return false;
       ids.add(record.id);
       directories[module].add(record.id);
     }
@@ -265,7 +284,7 @@ export function commitRecords(store, change) {
   if (store.readOnly) throw new Error('Saved data is unavailable. This demo is read-only.');
   const db = structuredClone(store.db);
   change(db);
-  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference, shift, or officer entry.');
+  if (!isValidDatabase(db)) throw new Error('This change would leave an invalid record reference, shift, officer entry, or site staffing target.');
 
   let raw;
   try {

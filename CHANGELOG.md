@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added optional daily staffing targets to site records. The weekly summary flags days below target, including days without shifts, and counts each assigned officer once per site and day.
 - Added a weekly staffing summary by day and site for assigned, unassigned, and unresolved shifts.
 - Added an officer status dropdown and a multi-select qualifications dropdown. Existing saved values are preserved during migration.
 - Added a Monday–Sunday schedule, week navigation, and an Unassigned filter for both weekly and all-shift views. Shift assignments use saved Site and Officer dropdowns.
