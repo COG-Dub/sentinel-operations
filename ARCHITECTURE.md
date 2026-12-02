@@ -18,6 +18,8 @@ Version `2` preserves original free-text shift descriptions as `legacyText`. Bot
 
 Dated shifts use minute-precision local date and time strings with an explicit end date. Validation compares ranges using a shared wall clock, requires the end to be later than the start, and checks overlap by officer ID across sites. A shift that ends exactly when another begins is allowed. Undated and unassigned rows do not enter conflict checks. Before supporting multiple time zones or elapsed-time calculations, the model will need site time zones and explicit handling of daylight-saving transitions.
 
+`week-schedule.js` groups saved shifts into a Monday–Sunday view without modifying storage. A shift appears on every day its time range intersects. A shift ending at midnight belongs to the preceding day. The Unassigned filter uses the null officer reference for both dated and undated rows. The weekly view and all-shift list share the same editor and validation.
+
 ## Production boundary
 
 The role switcher demonstrates navigation only. The client view exposes approved sample reports from the same local dataset. Local storage provides no tenant isolation, authentication, backup, secure document storage, or audit trail. Use fictional data. Report and performance text are local templates or rule-based features. There is no live AI.

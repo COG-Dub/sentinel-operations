@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a Monday–Sunday schedule, week navigation, and an Unassigned filter for both weekly and all-shift views. Shift assignments use saved Site and Officer dropdowns.
+- Kept overnight shifts visible on every day they cover and undated shifts available for editing.
 - Added a Sites directory and archive and restore actions for sites and officers.
 - Replaced free-text Site and Officer fields with validated saved-record dropdowns. Scheduling retains an Unassigned option.
 - Added stable directory IDs and a migration that preserves historical names and existing records, including unresolved legacy references.

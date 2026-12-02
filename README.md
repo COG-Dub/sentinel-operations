@@ -20,13 +20,15 @@ Saved records are specific to the browser profile and origin. A legacy database 
 
 ## Schedule a shift
 
-In **Scheduling**, select a site and an officer or **Unassigned**, then enter the start and end date and time. For an overnight shift, set the end date to the following day. An officer can have back-to-back shifts, but overlapping assignments for the same officer are blocked across all sites. Unassigned shifts can overlap.
+**Scheduling** opens to the current Monday–Sunday week. Use **Previous week**, **This week**, or **Next week** to navigate. Choose **Unassigned** from the **Assignment** filter to find open shifts, or switch **Schedule view** to **All shifts** for the full list.
 
-Older shifts keep their original descriptions and appear without dates. Edit a shift and supply both dates to include it in overlap checks. The prototype assumes a shared local clock for all sites. It has no site time zones or daylight-saving transition handling.
+Use **Add shift** or a shift's **Edit** button to select a location from the **Site** dropdown and a saved officer or **Unassigned** from the **Officer** dropdown. Enter the start and end dates and times. For an overnight shift, set the end date to the following day. Overnight shifts appear on both days they cover. An officer can have back-to-back shifts, but overlapping assignments for the same officer are blocked across all sites. Unassigned shifts can overlap.
+
+Older shifts keep their original descriptions in **Undated shifts**. Edit a shift and supply both dates to place it on the weekly schedule and include it in overlap checks. The prototype assumes a shared local clock for all sites. It has no site time zones or daylight-saving transition handling.
 
 ## Verify and deploy
 
-- With Node.js 22.7 or later, run `node --test` to verify migration, reference validation, and scheduling rules.
+- With Node.js 22.7 or later, run `node --test` to verify migration, reference validation, scheduling rules, and weekly grouping.
 - Smoke-test directory management and operational forms on both desktop and a narrow mobile viewport.
 - Test migration with representative legacy browser data in a separate browser profile. Verify records before and after saving and reloading.
 - Run `git diff --check` before committing.
