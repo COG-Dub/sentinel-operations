@@ -7,8 +7,22 @@
 .shift-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
 .shift-dates input{min-width:0;min-height:44px;color-scheme:dark}
 .shift-note{display:block;margin-top:4px}
+.schedule-panel,.schedule-undated{margin-block:15px}
+.schedule-controls,.schedule-week-nav{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.schedule-controls>div{flex:1 1 150px}
+.schedule-controls label{margin-top:0}
+.schedule-controls button,.schedule-week-nav button,.schedule-controls select{min-height:44px}
+.schedule-week-nav{margin-top:12px}
+.schedule-week-nav[hidden],.schedule-status:empty{display:none}
+.schedule-status{margin-bottom:0}
+.schedule-day{display:grid;grid-template-columns:minmax(8rem,.3fr) minmax(0,1fr);gap:12px;border-top:1px solid #293a50;padding:12px 0}
+.schedule-day h4,.schedule-day p{margin:0}
+.schedule-shifts{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.schedule-shift{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #293a50;border-radius:8px;overflow-wrap:anywhere}
+.schedule-shift span{display:block;margin:2px 0;color:#aebed2}
+.schedule-shift .schedule-unassigned{color:#ffd28c}
 #nav select{width:auto}
 .error{color:#ffb4ab}
 td,th{overflow-wrap:anywhere}
-@media(max-width:600px){header,nav,main{padding:14px}header{gap:10px}input,textarea,select{font-size:16px}.card{padding:14px}.form-actions button{flex:1 1 auto}.shift-dates{grid-template-columns:1fr}}
+@media(max-width:600px){header,nav,main{padding:14px}header{gap:10px}input,textarea,select{font-size:16px}.card{padding:14px}.form-actions button,.schedule-controls button{flex:1 1 auto}.shift-dates,.schedule-day{grid-template-columns:1fr}.schedule-day{gap:6px}}
 </style></head><body><header><b>◈ SENTINEL OPERATIONS</b><button class="primary" data-launch>Open demo</button></header><section id="site"><main><div class="hero"><small>THE SECURITY OPERATIONS PLATFORM</small><h1>Run your security company from one command center.</h1><p>Scheduling, officer accountability, reporting, compliance and AI-assisted employee development in one platform.</p><button class="primary" data-launch>Explore interactive demo</button></div><div class="grid" id="features"></div><h2 style="margin-top:40px">Simple monthly pricing</h2><div class="grid" id="pricing"></div></main></section><section id="app"><nav id="nav" aria-label="Demo modules"></nav><main id="content"></main></section><footer>Sentinel Operations · Local prototype · Fictional data · No live AI or authentication</footer><script type="module" src="./app.js"></script></body></html>

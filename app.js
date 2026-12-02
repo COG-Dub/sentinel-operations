@@ -1,6 +1,7 @@
 import {
   addDirectoryRecord, commitRecords, openRecords, readReference, referenceDirectory, saveShift, schemas, unassigned,
 } from './records.js';
+import { addCalendarDays, getWeekSchedule, getWeekStart } from './week-schedule.js';
 
 const descriptions = {
   Overview: 'Live operational overview',
@@ -29,6 +30,11 @@ const content = document.querySelector('#content');
 let role = 'Management';
 let currentModule = 'Overview';
 let editing = null;
+const schedule = { view: 'week', unassignedOnly: false, weekStart: currentWeekStart() };
+const firstWeek = '0001-01-01';
+const lastWeek = getWeekStart('9999-12-31');
+const weekFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 document.querySelector('#features').innerHTML = modules.slice(1).map(module => (
   `<div class="card"><h3>${module}</h3><p>${descriptions[module]}</p></div>`
@@ -79,6 +85,8 @@ function show(module) {
   } else if (module === 'AI assistant') {
     body = `<div class="card"><p>Local rule-based briefing (no live AI).</p>
       <button data-action="brief">Generate briefing</button><p id="brief" role="status"></p></div>`;
+  } else if (module === 'Scheduling') {
+    body = schedulePanel();
   } else {
     body = recordTable(module) + '<div id="record-editor"></div>';
   }
@@ -86,6 +94,7 @@ function show(module) {
     ? '<p class="error" role="alert">Saved data could not be opened. The sample records below are read-only.</p>' : '';
   content.innerHTML = `<h2>${module}</h2><p>${descriptions[module]} · ${role} demo view</p>${warning}
     <p id="action-error" class="error" role="alert" hidden></p>${body}`;
+  if (module === 'Scheduling') renderSchedule();
   if (schemas[module] && !store.readOnly) renderEditor();
 }
 
@@ -108,11 +117,81 @@ function openShiftCount() {
   return store.db.Scheduling.filter(row => row[1] === null).length;
 }
 
-function recordTable(module) {
+function currentWeekStart() {
+  const today = new Date();
+  const year = String(today.getFullYear()).padStart(4, '0');
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  return getWeekStart(`${year}-${month}-${day}`);
+}
+
+function schedulePanel() {
+  return `<section class="card schedule-panel" aria-label="Schedule controls">
+    <div class="schedule-controls">
+      <div><label for="schedule-view">Schedule view</label>
+        <select id="schedule-view">
+          <option value="week" ${schedule.view === 'week' ? 'selected' : ''}>Weekly schedule</option>
+          <option value="all" ${schedule.view === 'all' ? 'selected' : ''}>All shifts</option>
+        </select></div>
+      <div><label for="schedule-assignment">Assignment</label>
+        <select id="schedule-assignment">
+          <option value="all" ${schedule.unassignedOnly ? '' : 'selected'}>All assignments</option>
+          <option value="unassigned" ${schedule.unassignedOnly ? 'selected' : ''}>Unassigned</option>
+        </select></div>
+      ${store.readOnly ? '' : '<button class="primary" data-action="add-shift">Add shift</button>'}
+    </div>
+    <div id="schedule-week-nav" class="schedule-week-nav">
+      <button data-action="previous-week">Previous week</button>
+      <button data-action="current-week">This week</button>
+      <button data-action="next-week">Next week</button>
+    </div>
+    <p id="schedule-status" class="schedule-status" role="status" tabindex="-1"></p>
+  </section>
+  <div id="schedule-results"></div><div id="record-editor"></div>`;
+}
+
+function renderSchedule() {
+  const results = content.querySelector('#schedule-results');
+  const weekNav = content.querySelector('#schedule-week-nav');
+  weekNav.hidden = schedule.view !== 'week';
+  if (schedule.view === 'all') {
+    results.innerHTML = recordTable('Scheduling', row => !schedule.unassignedOnly || row[1] === null);
+    return;
+  }
+
+  weekNav.querySelector('[data-action="previous-week"]').disabled = schedule.weekStart === firstWeek;
+  weekNav.querySelector('[data-action="next-week"]').disabled = schedule.weekStart === lastWeek;
+  const { days, undated } = getWeekSchedule(store.db.Scheduling, schedule.weekStart, schedule.unassignedOnly);
+  const range = weekFormat.formatRange(new Date(days[0].date), new Date(days[6].date));
+  const daily = days.map(({ date, shifts }, index) => `<section class="schedule-day" aria-labelledby="schedule-day-${index}">
+    <h4 id="schedule-day-${index}">${esc(dayFormat.format(new Date(date)))}</h4>
+    ${shifts.length ? shiftList(shifts) : '<p>No shifts</p>'}
+  </section>`).join('');
+  results.innerHTML = `<section class="card" aria-labelledby="schedule-week">
+    <h3 id="schedule-week" aria-live="polite">${esc(range)}</h3>${daily}
+  </section>${undated.length ? `<section class="card schedule-undated" aria-labelledby="schedule-undated">
+    <h3 id="schedule-undated">Undated shifts</h3>${shiftList(undated)}</section>` : ''}`;
+}
+
+function shiftList(shifts) {
+  return `<ul class="schedule-shifts">${shifts.map(({ record, index }) => {
+    const [site, officer, shift] = record;
+    return `<li class="schedule-shift">
+      <div><strong>${esc(site.label)}</strong>
+        <span class="${officer === null ? 'schedule-unassigned' : ''}">${esc(officer === null ? 'Unassigned' : officer.label)}</span>
+        <div>${shiftSummary(shift)}</div>
+      </div>
+      ${rowActions('Scheduling', record, index)}
+    </li>`;
+  }).join('')}</ul>`;
+}
+
+function recordTable(module, include = () => true) {
   const fields = schemas[module];
   const directory = entities[module];
   const headings = [...fields, ...(directory ? ['ID', 'Directory status'] : []), 'Actions'];
-  const rows = store.db[module].map((record, index) => {
+  const rows = store.db[module].flatMap((record, index) => {
+    if (!include(record)) return [];
     const values = directory ? record.values : record;
     const cells = fields.map((field, position) => {
       const value = values[position];
@@ -128,7 +207,7 @@ function recordTable(module) {
   }).join('');
   return `<div class="card"><div class="scroll" role="region" aria-label="${module} records" tabindex="0">
     <table><thead><tr>${headings.map(field => `<th scope="col">${field}</th>`).join('')}</tr></thead>
-    <tbody>${rows || `<tr><td colspan="${headings.length}">No records yet.</td></tr>`}</tbody></table></div></div>`;
+    <tbody>${rows || `<tr><td colspan="${headings.length}">${module === 'Scheduling' ? 'No shifts to display.' : 'No records yet.'}</td></tr>`}</tbody></table></div></div>`;
 }
 
 function shiftSummary(shift) {
@@ -241,12 +320,25 @@ function displayError(id, error) {
   element.hidden = false;
 }
 
+content.addEventListener('change', event => {
+  if (event.target.id === 'schedule-view') {
+    schedule.view = event.target.value;
+  } else if (event.target.id === 'schedule-assignment') {
+    schedule.unassignedOnly = event.target.value === 'unassigned';
+  } else {
+    return;
+  }
+  content.querySelector('#schedule-status').textContent = '';
+  renderSchedule();
+});
+
 content.addEventListener('submit', event => {
   if (event.target.id !== 'entry') return;
   event.preventDefault();
   const form = event.target;
   const module = currentModule;
   const index = editing;
+  let savedShift;
   try {
     commitRecords(store, db => {
       const record = index === null ? null : db[module][index];
@@ -268,6 +360,7 @@ content.addEventListener('submit', event => {
 
       if (module === 'Scheduling') {
         saveShift(db, index, values, form.elements['shift-start'].value, form.elements['shift-end'].value);
+        savedShift = db.Scheduling[index ?? db.Scheduling.length - 1];
       } else if (entities[module]) {
         if (record) record.values = values;
         else addDirectoryRecord(db, module, values);
@@ -277,7 +370,17 @@ content.addEventListener('submit', event => {
         db[module].push(values);
       }
     });
+    if (savedShift && schedule.view === 'week') {
+      const { days } = getWeekSchedule([savedShift], schedule.weekStart, false);
+      if (!days.some(day => day.shifts.length)) schedule.weekStart = getWeekStart(savedShift[2].start.slice(0, 10));
+    }
     show(module);
+    if (savedShift) {
+      const status = content.querySelector('#schedule-status');
+      status.textContent = schedule.unassignedOnly && savedShift[1] !== null
+        ? 'Shift saved. It is hidden by the Unassigned filter.' : 'Shift saved.';
+      status.focus();
+    }
   } catch (error) {
     displayError('#form-error', error);
   }
@@ -289,6 +392,22 @@ content.addEventListener('click', event => {
   const { action } = button.dataset;
   const index = Number(button.dataset.index);
   const module = currentModule;
+  if (action === 'add-shift') {
+    if (editing !== null) {
+      editing = null;
+      renderEditor();
+    }
+    content.querySelector('#entry-f0').focus();
+    return;
+  }
+  if (action === 'previous-week' || action === 'next-week' || action === 'current-week') {
+    schedule.weekStart = action === 'current-week' ? currentWeekStart()
+      : addCalendarDays(schedule.weekStart, action === 'previous-week' ? -7 : 7);
+    renderSchedule();
+    const status = content.querySelector('#schedule-status');
+    status.textContent = `Showing ${content.querySelector('#schedule-week').textContent}.`;
+    return;
+  }
   if (action === 'edit' || action === 'cancel') {
     editing = action === 'edit' ? index : null;
     renderEditor(true);
