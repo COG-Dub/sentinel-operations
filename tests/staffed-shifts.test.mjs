@@ -81,6 +81,110 @@ test('edits a whole group, retains its size and metadata, and deletes through an
   assert.deepEqual(openRecords().db.Scheduling, legacy);
 });
 
+test('expands a single shift and collapses it again without losing its original metadata', () => {
+  const store = openRecords();
+  const original = structuredClone(store.db.Scheduling[0]);
+  const unrelated = structuredClone(store.db.Scheduling[1]);
+  const [site, officer] = original;
+  const tail = { imported: true };
+  commitRecords(store, db => {
+    db.Scheduling[0].push(tail);
+    const [added, retained] = saveStaffedShift(db, 0, site, [null, officer], start, end, [null, 0]);
+    const staffingGroup = added[2].staffingGroup;
+    assert.equal(typeof staffingGroup, 'string');
+    assert.deepEqual(added, [site, null, { start, end, staffingGroup }]);
+    assert.deepEqual(retained, [site, officer, { ...original[2], start, end, staffingGroup }, tail]);
+  });
+  const reopened = openRecords();
+  assert.equal(getShiftAssignments(reopened.db.Scheduling, 1).length, 2);
+  assert.deepEqual(reopened.db.Scheduling[2], unrelated);
+  commitRecords(reopened, db => {
+    saveStaffedShift(db, 1, site, [officer], start, end, [1]);
+  });
+  assert.deepEqual(openRecords().db.Scheduling, [
+    [site, officer, { ...original[2], start, end }, tail],
+    unrelated,
+  ]);
+});
+
+test('preserves group identity and mapped slot details when resizing and reordering', () => {
+  const store = openRecords();
+  const site = reference(store.db.Sites[0]);
+  const [first, second] = store.db.Officers.map(reference);
+  let staffingGroup;
+  commitRecords(store, db => {
+    setSiteStaffingTarget(db.Sites[0], '3');
+    const rows = saveStaffedShift(db, null, site, [first, null, second], start, end);
+    staffingGroup = rows[0][2].staffingGroup;
+    rows[0][2].legacyText = 'First slot';
+    rows[2].push({ license: 'Second slot' });
+    db.Officers[0].archived = true;
+  });
+
+  assert.throws(() => commitRecords(store, db => {
+    saveStaffedShift(db, 2, site, [first, second], start, end, [2, 0]);
+  }), /saved officer or Unassigned/i);
+  commitRecords(store, db => saveStaffedShift(db, 3, site, [second, first], start, end, [2, 0]));
+  assert.deepEqual(openRecords().db.Scheduling.slice(2), [
+    [site, second, { start, end, staffingGroup }, { license: 'Second slot' }],
+    [site, first, { start, end, staffingGroup, legacyText: 'First slot' }],
+  ]);
+
+  commitRecords(store, db => saveStaffedShift(db, 3, site, [first, null, second], start, end, [1, null, 0]));
+  assert.deepEqual(openRecords().db.Scheduling.slice(2), [
+    [site, first, { start, end, staffingGroup, legacyText: 'First slot' }],
+    [site, null, { start, end, staffingGroup }],
+    [site, second, { start, end, staffingGroup }, { license: 'Second slot' }],
+  ]);
+});
+
+test('rejects invalid resizes and blocks removal until an occupied slot was saved as unassigned', () => {
+  const store = openRecords();
+  const site = reference(store.db.Sites[0]);
+  const [first, second] = store.db.Officers.map(reference);
+  commitRecords(store, db => {
+    setSiteStaffingTarget(db.Sites[0], '2');
+    saveStaffedShift(db, null, site, [first, second], start, end);
+  });
+  const before = saved;
+
+  for (const [officers, origins, message] of [
+    [[first], [0], /Unassigned and save/i],
+    [[first, second], [0, 0], /different saved slot/i],
+    [[first, second], [0, 2], /different saved slot/i],
+    [[first, second], [0, '1'], /different saved slot/i],
+    [[first, second], [0], /valid source/i],
+    [[], [], /between 1 and 100/i],
+    [Array(101).fill(null), Array(101).fill(null), /between 1 and 100/i],
+  ]) {
+    assert.throws(() => saveStaffedShift(store.db, 2, site, officers, start, end, origins), message);
+    assert.deepEqual(store.db, JSON.parse(before));
+    assert.equal(saved, before);
+  }
+  assert.throws(() => saveStaffedShift(store.db, null, site, [null], start, end, [null]), /requires 2 officer slots/i);
+  assert.throws(() => saveStaffedShift(store.db, 2, site, [first], start, end), /requires 2 officer slots/i);
+
+  commitRecords(store, db => saveStaffedShift(db, 2, site, [first, null], start, end, [0, 1]));
+  commitRecords(store, db => saveStaffedShift(db, 2, site, [first], start, end, [0]));
+  assert.deepEqual(openRecords().db.Scheduling.slice(2), [[site, first, { start, end }]]);
+});
+
+test('rolls back a resize when a new officer has an overlapping shift outside the edited group', () => {
+  const store = openRecords();
+  const [site, anotherSite] = store.db.Sites.map(reference);
+  const [first, second] = store.db.Officers.map(reference);
+  commitRecords(store, db => {
+    saveStaffedShift(db, null, site, [first], start, end);
+    saveStaffedShift(db, null, anotherSite, [second], start, end);
+  });
+  const before = saved;
+  assert.throws(() => commitRecords(store, db => {
+    saveStaffedShift(db, 2, site, [first, second], start, end, [0, null]);
+  }), /overlapping shift/i);
+  assert.deepEqual(store.db, JSON.parse(before));
+  assert.equal(saved, before);
+});
+
 test('rejects wrong slot counts, duplicates, invalid references and conflicts without saving partial groups', () => {
   const store = openRecords();
   const [firstSite, secondSite] = store.db.Sites.map(reference);

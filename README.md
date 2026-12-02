@@ -24,13 +24,15 @@ Saved records are specific to the browser profile and origin. A legacy database 
 
 ## Schedule a shift
 
-**Scheduling** opens to the current Monday–Sunday week. Use **Previous week**, **This week**, or **Next week** to navigate. Choose **Unassigned** from the **Assignment** filter to find open shifts, or switch **Schedule view** to **All shifts** for the full list.
+**Scheduling** opens to the current Monday–Sunday week with a row for each site. Use **Previous week**, **This week**, or **Next week** to navigate. Choose **Unassigned** from the **Assignment** filter to find open positions, or switch **Schedule view** to **All shifts** for the full list.
+
+Drag a shift card from its start day to another date or site. On a phone or with a keyboard, use the card's **Move** button and choose the destination site and start date. The move keeps the shift's time, duration, and officer positions. An overlapping assignment blocks the move.
 
 **Staffing coverage by day and site** counts scheduled shifts with an officer, shifts listed as Unassigned, and older shifts with an unresolved officer. It covers the full selected week regardless of the shift list filter. Overnight shifts count on each day they cover, and undated shifts are shown separately.
 
 When an active site has a target, the summary shows how many distinct officers are scheduled each day and flags any shortfall, including days without shifts. Multiple shifts worked by the same officer at the same site on one day count once toward the target. Unassigned and unresolved shifts do not count. This is a daily headcount measure for planning. Hourly coverage and attendance are outside its scope.
 
-Use **Add shift** and choose a location from the **Site** dropdown. Select a saved officer or **Unassigned** for each position, then enter the start and end dates and times for the shift. The entire shift saves together. Editing an existing shift opens all its saved positions, even if the site requirement has since changed. Deleting a shift removes all its positions after confirmation.
+Use **Add shift** and choose a location from the **Site** dropdown. Select a saved officer or **Unassigned** for each position, then enter the start and end dates and times for the shift. The entire shift saves together. If you edit an existing shift, **Positions on this shift** lets you add positions or remove saved positions that are unassigned. To remove an assigned position, set it to **Unassigned**, save, and then reduce the position count. Deleting a shift removes all its positions after confirmation.
 
 For an overnight shift, set the end date to the following day. Overnight shifts appear on both days they cover. An officer can have back-to-back shifts, but overlapping assignments for the same officer are blocked across all sites. Unassigned positions can overlap.
 

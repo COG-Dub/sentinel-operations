@@ -4,7 +4,10 @@ import {
   readOfficerStatus, readReference, referenceDirectory, saveStaffedShift, schemas, setOfficerJobTitle,
   setSiteStaffingTarget, unassigned,
 } from './records.js';
-import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart, groupScheduleEntries } from './week-schedule.js';
+import {
+  addCalendarDays, getScheduleLanes, getStaffingCoverage, getWeekSchedule, getWeekStart,
+  groupScheduleEntries, shiftRangeOnDate,
+} from './week-schedule.js';
 
 const descriptions = {
   Overview: 'Live operational overview',
@@ -33,11 +36,13 @@ const content = document.querySelector('#content');
 let role = 'Management';
 let currentModule = 'Overview';
 let editing = null;
-const schedule = { view: 'week', unassignedOnly: false, weekStart: currentWeekStart() };
+let draggedShift = null;
+const schedule = { view: 'week', unassignedOnly: false, weekStart: currentWeekStart(), scrollLeft: 0 };
 const firstWeek = '0001-01-01';
 const lastWeek = getWeekStart('9999-12-31');
 const weekFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const boardDayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
 
 document.querySelector('#features').innerHTML = modules.slice(1).map(module => (
   `<div class="card"><h3>${module}</h3><p>${descriptions[module]}</p></div>`
@@ -61,6 +66,7 @@ function allowedModules() {
 
 function show(module) {
   if (!allowedModules().includes(module)) return;
+  schedule.scrollLeft = content.querySelector('.board-scroll')?.scrollLeft ?? schedule.scrollLeft;
   currentModule = module;
   editing = null;
   nav.innerHTML = `<select aria-label="Demo role">${roles.map(value => (
@@ -120,12 +126,16 @@ function openShiftCount() {
   return store.db.Scheduling.filter(row => row[1] === null).length;
 }
 
-function currentWeekStart() {
+function localDate() {
   const today = new Date();
   const year = String(today.getFullYear()).padStart(4, '0');
   const month = String(today.getMonth() + 1).padStart(2, '0');
   const day = String(today.getDate()).padStart(2, '0');
-  return getWeekStart(`${year}-${month}-${day}`);
+  return `${year}-${month}-${day}`;
+}
+
+function currentWeekStart() {
+  return getWeekStart(localDate());
 }
 
 function schedulePanel() {
@@ -150,17 +160,19 @@ function schedulePanel() {
     </div>
     <p id="schedule-status" class="schedule-status" role="status" tabindex="-1"></p>
   </section>
+  <div id="schedule-results"></div>
   <details id="staffing-coverage" class="card coverage-panel" open>
     <summary id="coverage-heading">Staffing coverage by day and site</summary>
     <div id="coverage-results"></div>
   </details>
-  <div id="schedule-results"></div><div id="record-editor"></div>`;
+  <div id="record-editor"></div><dialog id="shift-move-dialog" aria-labelledby="shift-move-heading"></dialog>`;
 }
 
 function renderSchedule() {
   const results = content.querySelector('#schedule-results');
   const weekNav = content.querySelector('#schedule-week-nav');
   const coverage = content.querySelector('#staffing-coverage');
+  schedule.scrollLeft = results.querySelector('.board-scroll')?.scrollLeft ?? schedule.scrollLeft;
   weekNav.hidden = schedule.view !== 'week';
   coverage.hidden = weekNav.hidden;
   if (schedule.view === 'all') {
@@ -175,14 +187,58 @@ function renderSchedule() {
     ? getWeekSchedule(store.db.Scheduling, schedule.weekStart, true) : fullWeek;
   const range = weekFormat.formatRange(new Date(days[0].date), new Date(days[6].date));
   coverage.querySelector('#coverage-results').innerHTML = coverageSummary(fullWeek.days, range);
-  const daily = days.map(({ date, shifts }, index) => `<section class="schedule-day" aria-labelledby="schedule-day-${index}">
-    <h4 id="schedule-day-${index}">${esc(dayFormat.format(new Date(date)))}</h4>
-    ${shifts.length ? shiftList(shifts) : '<p>No shifts</p>'}
-  </section>`).join('');
-  results.innerHTML = `<section class="card" aria-labelledby="schedule-week">
-    <h3 id="schedule-week" aria-live="polite">${esc(range)}</h3>${daily}
+  results.innerHTML = `<section class="card board-panel" aria-labelledby="schedule-week">
+    <div class="board-heading"><h3 id="schedule-week" aria-live="polite">${esc(range)}</h3>
+      ${store.readOnly ? '' : `<p class="board-desktop-hint">Drag a shift from its start day, or select Move.</p>
+        <p class="board-touch-hint">Swipe across the week. Use Move to reschedule.</p>`}</div>
+    ${scheduleBoard(days)}
   </section>${undated.length ? `<section class="card schedule-undated" aria-labelledby="schedule-undated">
     <h3 id="schedule-undated">Undated shifts</h3>${shiftList(undated)}</section>` : ''}`;
+  const scroll = results.querySelector('.board-scroll');
+  if (scroll) scroll.scrollLeft = schedule.scrollLeft;
+}
+
+function scheduleBoard(days) {
+  const lanes = getScheduleLanes(days, store.db.Sites);
+  if (!lanes.length) return '<p class="board-empty">Add a site to start scheduling.</p>';
+  const today = localDate();
+  const headers = days.map(({ date }) => `<th scope="col" aria-label="${esc(dayFormat.format(new Date(date)))}"
+    ${date === today ? 'class="board-today" aria-current="date"' : ''}>
+    <span>${esc(boardDayFormat.format(new Date(date)))}</span><strong>${Number(date.slice(-2))}</strong>
+  </th>`).join('');
+  const siteNames = new Map();
+  for (const lane of lanes) siteNames.set(lane.siteName, (siteNames.get(lane.siteName) ?? 0) + 1);
+  const rows = lanes.map(({ siteId, siteName, archived, days: laneDays }) => {
+    const label = siteNames.get(siteName) > 1 ? `${siteName} (${siteId})` : siteName;
+    const cells = laneDays.map(({ date, shifts }) => {
+      const droppable = !archived && !store.readOnly && date.length === 10;
+      return `<td ${date === today ? 'class="board-today"' : ''}
+        ${droppable ? `data-drop-site="${esc(siteId)}" data-drop-date="${esc(date)}"` : ''}>
+        ${shifts.map(entry => boardShiftCard(entry, date)).join('')}</td>`;
+    }).join('');
+    return `<tr><th scope="row">${esc(label)}${archived ? '<small>Archived site</small>' : ''}</th>${cells}</tr>`;
+  }).join('');
+  return `<div class="board-scroll" role="region" aria-label="Weekly schedule board" tabindex="0">
+    <table class="schedule-board"><thead><tr><th scope="col">Site</th>${headers}</tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+function boardShiftCard({ record, index, officers }, date) {
+  const [site, , shift] = record;
+  const startsToday = shift.start.slice(0, 10) === date;
+  const open = officers.some(officer => officer === null);
+  const draggable = startsToday && !store.readOnly ? `draggable="true" data-drag-index="${index}"` : '';
+  const time = value => `<time datetime="${esc(value)}">${esc(value.slice(11))}</time>`;
+  const nextDay = startsToday && shift.start.slice(0, 10) !== shift.end.slice(0, 10)
+    ? `<small>Ends ${esc(boardDayFormat.format(new Date(shift.end.slice(0, 10))))}</small>` : '';
+  const times = startsToday ? `${time(shift.start)}–${time(shift.end)}`
+    : shift.end.startsWith(date) ? `Until ${time(shift.end)}` : 'Continues';
+  return `<article class="board-shift${open ? ' board-shift-open' : ''}" ${draggable}
+    aria-label="Shift at ${esc(site.label)}">
+    <div class="board-shift-time">${times}${nextDay}</div>
+    <div class="board-officers">${esc(officerSummary(officers, 2))}</div>
+    ${rowActions('Scheduling', record, index)}
+  </article>`;
 }
 
 function coverageSummary(days, range) {
@@ -228,9 +284,11 @@ function shiftList(shifts) {
   }).join('')}</ul>`;
 }
 
-function officerSummary(officers) {
-  const labels = officers.filter(Boolean).map(officer => officer.label);
-  const openSlots = officers.length - labels.length;
+function officerSummary(officers, visibleCount = officers.length) {
+  const assigned = officers.filter(Boolean);
+  const labels = assigned.slice(0, visibleCount).map(officer => officer.label);
+  if (assigned.length > visibleCount) labels.push(`${assigned.length - visibleCount} more`);
+  const openSlots = officers.length - assigned.length;
   if (openSlots) labels.push(officers.length === 1 ? 'Unassigned' : `${openSlots} unassigned`);
   return labels.join(', ');
 }
@@ -280,6 +338,7 @@ function rowActions(module, record, index) {
   if (store.readOnly || record.unresolved) return '';
   const button = (action, label) => `<button data-action="${action}" data-index="${index}">${label}</button>`;
   const actions = [button('edit', 'Edit')];
+  if (module === 'Scheduling' && record[2].start) actions.push(button('move-shift', 'Move'));
   if (module === 'Reports' && role !== 'Officer') actions.unshift(button('approve', 'Approve'));
   if (entities[module]) {
     actions.push(record.archived ? button('restore', 'Restore') : button('archive', 'Archive'));
@@ -295,7 +354,13 @@ function renderEditor(focus = false) {
   const previous = entities[module] ? record?.values : record;
   const fields = schemas[module].map((field, index) => {
     if (field === 'Shift') return shiftFields(previous?.[index]);
-    if (module === 'Scheduling' && field === 'Officer') return '<div id="shift-officer-fields"></div>';
+    if (module === 'Scheduling' && field === 'Officer') {
+      const counts = Array.from({ length: maxStaffingSlots }, (_, count) => `<option>${count + 1}</option>`).join('');
+      const resize = record ? `<label for="shift-position-count">Positions on this shift</label>
+        <select id="shift-position-count">${counts}</select>
+        <p id="shift-resize-error" class="error" role="alert" hidden></p>` : '';
+      return resize + '<div id="shift-officer-fields"></div>';
+    }
     if (module === 'Officers' && field === 'Qualifications') return qualificationPicker(previous?.[index]);
     const attributes = `id="entry-f${index}" name="f${index}"`;
     const directory = referenceDirectory(field);
@@ -357,22 +422,46 @@ function staffingRequirementSelect(target) {
       Choose Not set to skip the target. Sites with no target or a target of zero start with one position.</small>`;
 }
 
-function renderShiftOfficers(form) {
+function renderShiftOfficers(form, requestedCount) {
   const container = form.querySelector('#shift-officer-fields');
-  const selections = [...container.querySelectorAll('select')].map(control => control.value);
   const assignments = getShiftAssignments(store.db.Scheduling, editing);
+  const controls = [...container.querySelectorAll('select')];
+  const slots = controls.length
+    ? controls.map(control => ({ value: control.value, origin: Number(control.dataset.origin) }))
+    : assignments.map(({ record }, origin) => ({ value: record[1]?.id ?? unassigned, origin }));
+  const countControl = form.querySelector('#shift-position-count');
+  const error = form.querySelector('#shift-resize-error');
   const site = store.db.Sites.find(record => record.id === form.elements.f0.value);
-  const count = assignments.length || getRequiredOfficerSlots(site);
-  const fields = Array.from({ length: count }, (_, position) => {
+  const count = requestedCount ?? (countControl ? slots.length : getRequiredOfficerSlots(site));
+  if (countControl && count < slots.length) {
+    const removable = slots.filter(slot => slot.value === unassigned && !assignments[slot.origin]?.record[1]).length;
+    if (slots.length - removable > count) {
+      countControl.value = String(slots.length);
+      error.textContent = 'Only unassigned positions can be removed. Save any changes to assigned officers first.';
+      error.hidden = false;
+      return;
+    }
+    for (let index = slots.length - 1; index >= 0 && slots.length > count; index -= 1) {
+      if (slots[index].value === unassigned && !assignments[slots[index].origin]?.record[1]) slots.splice(index, 1);
+    }
+  }
+  slots.length = Math.min(count, slots.length);
+  while (slots.length < count) slots.push({ value: unassigned, origin: -1 });
+  if (countControl) {
+    countControl.value = String(count);
+    error.hidden = true;
+  }
+  const fields = slots.map(({ origin }, position) => {
     const id = `shift-officer-${position + 1}`;
-    const previous = assignments[position]?.record[1];
-    const control = referenceSelect('Scheduling', 'Officer', 'Officers', `id="${id}" name="shift-officer"`, previous);
+    const previous = assignments[origin]?.record[1];
+    const control = referenceSelect('Scheduling', 'Officer', 'Officers',
+      `id="${id}" name="shift-officer" data-origin="${origin}"`, previous);
     return `<div><label for="${id}">${count === 1 ? 'Officer' : `Officer ${position + 1}`}</label>${control}</div>`;
   }).join('');
   container.innerHTML = count === 1 ? fields : `<fieldset class="shift-officer-group">
     <legend>Officer assignments</legend><div class="shift-officer-grid">${fields}</div></fieldset>`;
   container.querySelectorAll('select').forEach((control, position) => {
-    control.value = selections[position] ?? assignments[position]?.record[1]?.id ?? unassigned;
+    control.value = slots[position].value;
   });
 }
 
@@ -437,7 +526,102 @@ function displayError(id, error) {
   element.hidden = false;
 }
 
+function openMoveDialog(index) {
+  const [site, , shift] = store.db.Scheduling[index];
+  const dialog = content.querySelector('#shift-move-dialog');
+  const attributes = 'id="move-shift-site" name="site"';
+  dialog.innerHTML = `<form id="move-shift-form" data-index="${index}">
+    <h3 id="shift-move-heading">Move shift</h3>
+    <label for="move-shift-site">Site</label>${referenceSelect('Scheduling', 'Site', 'Sites', attributes, site)}
+    <label for="move-shift-date">New start date</label>
+    <input id="move-shift-date" name="date" type="date" required min="0001-01-01" max="9999-12-31"
+      value="${esc(shift.start.slice(0, 10))}">
+    <p id="move-shift-error" class="error" role="alert" hidden></p>
+    <div class="form-actions"><button type="submit" class="primary">Move shift</button>
+      <button type="button" data-action="cancel-move">Cancel</button></div></form>`;
+  dialog.querySelector('#move-shift-site').value = site.id;
+  dialog.showModal();
+}
+
+function moveShift(index, siteId, date) {
+  let times;
+  const movingEditedShift = getShiftAssignments(store.db.Scheduling, editing).some(entry => entry.index === index);
+  commitRecords(store, db => {
+    const assignments = getShiftAssignments(db.Scheduling, index);
+    if (!assignments.length) throw new Error('This shift could not be found.');
+    const [site, , shift] = assignments[0].record;
+    const destination = readReference(db, 'Sites', 'Site', 'Scheduling', siteId, site);
+    times = shiftRangeOnDate(shift, date);
+    saveStaffedShift(db, index, destination, assignments.map(({ record }) => record[1]), times.start, times.end);
+  });
+  if (movingEditedShift) {
+    const editor = content.querySelector('#entry');
+    editor.elements.f0.value = siteId;
+    editor.elements['shift-start'].value = times.start;
+    editor.elements['shift-end'].value = times.end;
+    renderShiftOfficers(editor);
+  }
+  if (schedule.view === 'week') schedule.weekStart = getWeekStart(date);
+  content.querySelector('#action-error').hidden = true;
+  renderSchedule();
+  content.querySelector('#schedule-status').textContent = 'Shift moved.';
+}
+
+function clearDropTarget() {
+  content.querySelector('.board-drop-target')?.classList.remove('board-drop-target');
+}
+
+function finishShiftDrag() {
+  draggedShift = null;
+  clearDropTarget();
+  content.querySelector('.board-scroll')?.classList.remove('board-dragging');
+}
+
+content.addEventListener('dragstart', event => {
+  const card = event.target.closest('[data-drag-index]');
+  if (!card || !event.dataTransfer) return;
+  draggedShift = Number(card.dataset.dragIndex);
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', 'Sentinel shift');
+  content.querySelector('.board-scroll').classList.add('board-dragging');
+});
+
+content.addEventListener('dragover', event => {
+  const cell = event.target.closest('[data-drop-site]');
+  if (draggedShift === null || !cell || !event.dataTransfer) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  if (!cell.classList.contains('board-drop-target')) {
+    clearDropTarget();
+    cell.classList.add('board-drop-target');
+  }
+});
+
+content.addEventListener('dragleave', event => {
+  const cell = event.target.closest('.board-drop-target');
+  if (cell && !cell.contains(event.relatedTarget)) cell.classList.remove('board-drop-target');
+});
+
+content.addEventListener('dragend', finishShiftDrag);
+content.addEventListener('drop', event => {
+  const cell = event.target.closest('[data-drop-site]');
+  if (draggedShift === null || !cell) return;
+  event.preventDefault();
+  const index = draggedShift;
+  finishShiftDrag();
+  try {
+    moveShift(index, cell.dataset.dropSite, cell.dataset.dropDate);
+  } catch (error) {
+    displayError('#action-error', error);
+    content.querySelector('#action-error').scrollIntoView({ block: 'nearest' });
+  }
+});
+
 content.addEventListener('change', event => {
+  if (event.target.id === 'shift-position-count') {
+    renderShiftOfficers(event.target.form, Number(event.target.value));
+    return;
+  }
   if (currentModule === 'Scheduling' && event.target.id === 'entry-f0') {
     renderShiftOfficers(event.target.form);
     return;
@@ -459,6 +643,18 @@ content.addEventListener('change', event => {
 });
 
 content.addEventListener('submit', event => {
+  if (event.target.id === 'move-shift-form') {
+    event.preventDefault();
+    const form = event.target;
+    try {
+      moveShift(Number(form.dataset.index), form.elements.site.value, form.elements.date.value);
+      form.closest('dialog').close();
+      content.querySelector('#schedule-status').focus();
+    } catch (error) {
+      displayError('#move-shift-error', error);
+    }
+    return;
+  }
   if (event.target.id !== 'entry') return;
   event.preventDefault();
   const form = event.target;
@@ -470,10 +666,12 @@ content.addEventListener('submit', event => {
       if (module === 'Scheduling') {
         const assignments = getShiftAssignments(db.Scheduling, index);
         const site = readReference(db, 'Sites', 'Site', module, form.elements.f0.value, assignments[0]?.record[0]);
-        const officers = new FormData(form).getAll('shift-officer').map((value, position) =>
-          readReference(db, 'Officers', 'Officer', module, value, assignments[position]?.record[1]));
+        const controls = [...form.querySelectorAll('select[name="shift-officer"]')];
+        const origins = controls.map(control => control.dataset.origin === '-1' ? null : Number(control.dataset.origin));
+        const officers = controls.map((control, position) =>
+          readReference(db, 'Officers', 'Officer', module, control.value, assignments[origins[position]]?.record[1]));
         savedShifts = saveStaffedShift(db, index, site, officers, form.elements['shift-start'].value,
-          form.elements['shift-end'].value);
+          form.elements['shift-end'].value, index === null ? undefined : origins);
         return;
       }
       const record = index === null ? null : db[module][index];
@@ -534,6 +732,14 @@ content.addEventListener('click', event => {
   const { action } = button.dataset;
   const index = Number(button.dataset.index);
   const module = currentModule;
+  if (action === 'move-shift') {
+    openMoveDialog(index);
+    return;
+  }
+  if (action === 'cancel-move') {
+    button.closest('dialog').close();
+    return;
+  }
   if (action === 'add-shift') {
     if (editing !== null) {
       editing = null;

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart, groupScheduleEntries,
+  addCalendarDays, getScheduleLanes, getStaffingCoverage, getWeekSchedule, getWeekStart,
+  groupScheduleEntries, shiftRangeOnDate,
 } from '../week-schedule.js';
 
 const site = { id: 'site-1', label: 'Warehouse' };
@@ -120,6 +121,72 @@ test('groups visible staffing slots by group ID without merging identical indepe
     { record: rows[3], index: 3, officers: [null, null] },
     { record: rows[4], index: 4, officers: [null] },
   ]);
+});
+
+test('builds sorted site lanes for visible shifts and empty active destinations', () => {
+  const period = { start: '2028-04-03T22:00', end: '2028-04-04T06:00', staffingGroup: 'staffing-1' };
+  const rows = [
+    [{ id: 'site-3', label: 'Former North entrance name' }, officer, period],
+    [{ id: 'site-3', label: 'Former North entrance name' }, null, period],
+    [{ id: 'site-4', label: 'Former Warehouse name' }, officer, { start: '2028-04-03T06:00', end: '2028-04-03T08:00' }],
+    [{ id: 'site-6', label: 'Old dock' }, null, { start: '2028-04-04T06:00', end: '2028-04-04T08:00' }],
+  ];
+  const sites = [
+    { id: 'site-1', values: ['Annex'] },
+    { id: 'site-5', values: ['Empty archived site'], archived: true },
+    { id: 'site-3', values: ['North entrance'] },
+    { id: 'site-4', values: ['Warehouse'], archived: true },
+    { id: 'site-2', values: ['Annex'] },
+    { id: 'site-6', values: [''], unresolved: true },
+  ];
+  const { days } = getWeekSchedule(rows, '2028-04-03');
+  const before = structuredClone(days);
+  const lanes = getScheduleLanes(days, sites);
+
+  assert.deepEqual(lanes.map(({ siteId, siteName, archived }) => [siteId, siteName, archived]), [
+    ['site-1', 'Annex', false],
+    ['site-2', 'Annex', false],
+    ['site-3', 'North entrance', false],
+    ['site-6', 'Old dock', true],
+    ['site-4', 'Warehouse', true],
+  ]);
+  assert.deepEqual(lanes[0].days, days.map(({ date }) => ({ date, shifts: [] })));
+  assert.deepEqual(lanes[2].days.slice(0, 2).map(day => day.shifts), [
+    [{ record: rows[0], index: 0, officers: [officer, null] }],
+    [{ record: rows[0], index: 0, officers: [officer, null] }],
+  ]);
+  assert.deepEqual(lanes[3].days[1].shifts, [{ record: rows[3], index: 3, officers: [null] }]);
+  assert.deepEqual(lanes[4].days[0].shifts, [{ record: rows[2], index: 2, officers: [officer] }]);
+  assert.deepEqual(days, before);
+
+  const filtered = getScheduleLanes(getWeekSchedule(rows, '2028-04-03', true).days, sites);
+  assert.deepEqual(filtered.map(lane => lane.siteId), ['site-1', 'site-2', 'site-3', 'site-6']);
+  assert.deepEqual(filtered[2].days[0].shifts, [{ record: rows[1], index: 1, officers: [null] }]);
+});
+
+test('moves shift dates while retaining civil start times and overnight or multi-day durations', () => {
+  assert.deepEqual(shiftRangeOnDate({ start: '2028-03-11T02:30', end: '2028-03-11T04:00' }, '2028-03-12'), {
+    start: '2028-03-12T02:30', end: '2028-03-12T04:00',
+  });
+  assert.deepEqual(shiftRangeOnDate({ start: '2028-10-28T22:00', end: '2028-10-29T06:00' }, '2028-11-04'), {
+    start: '2028-11-04T22:00', end: '2028-11-05T06:00',
+  });
+  assert.deepEqual(shiftRangeOnDate({ start: '2028-02-27T23:30', end: '2028-03-01T01:15' }, '2028-12-30'), {
+    start: '2028-12-30T23:30', end: '2029-01-02T01:15',
+  });
+});
+
+test('rejects undated shifts, invalid civil dates and moves outside the supported date range', () => {
+  const overnight = { start: '2028-04-03T22:00', end: '2028-04-04T06:00' };
+  assert.throws(() => shiftRangeOnDate({ legacyText: 'Night' }, '2028-04-10'), /add start and end dates/i);
+  assert.throws(() => shiftRangeOnDate({ ...overnight, end: '2028-04-03T06:00' }, '2028-04-10'), /valid start and end/i);
+  for (const date of ['2027-02-29', '2028-2-29', '0000-01-01', '+010000-01-01']) {
+    assert.throws(() => shiftRangeOnDate(overnight, date), /choose a valid date/i);
+  }
+  assert.throws(() => shiftRangeOnDate(overnight, '9999-12-31'), /outside the supported date range/i);
+  assert.deepEqual(shiftRangeOnDate(overnight, '0001-01-01'), {
+    start: '0001-01-01T22:00', end: '0001-01-02T06:00',
+  });
 });
 
 test('groups coverage by stable site IDs and sorts each day by current name and ID', () => {
