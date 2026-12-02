@@ -10,12 +10,13 @@ Sentinel Operations is intended to support private security companies with appro
 - Structured local shift dates and times, overnight shifts, and overlap checks for assigned officers.
 - Weekly schedule with week navigation, an Unassigned filter, and saved Site and Officer dropdowns for shift assignments.
 - Weekly counts of assigned, unassigned, and unresolved shifts by day and site.
+- Optional daily staffing targets for active sites, with coverage gaps based on distinct scheduled officers.
 - Officer status dropdown and multiple qualifications per officer.
 - Basic report approval, approved-report demo view, performance review templates, and a rule-based briefing.
 
 ## In progress
 
-- Phase 1 functional prototype. Richer officer and site profiles, site staffing targets, daily and monthly schedule views, and schedule publishing remain open.
+- Phase 1 functional prototype. Richer officer and site profiles, staffing targets by day of week or time block, daily and monthly schedule views, and schedule publishing remain open.
 - Timekeeping, incident reporting, daily activity reports, performance reviews, and certification tracking still need complete operational workflows.
 
 ## Planned

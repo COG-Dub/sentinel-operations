@@ -104,9 +104,18 @@ test('groups coverage by stable site IDs and sorts each day by current name and 
   const officers = [{ id: officer.id, values: [officer.label] }];
 
   assert.deepEqual(getStaffingCoverage(days, sites, officers), [
-    { date: '2028-04-03', siteId: 'site-5', siteName: 'Annex', assigned: 1, unassigned: 0, unresolved: 0 },
-    { date: '2028-04-03', siteId: 'site-2', siteName: 'Warehouse', assigned: 0, unassigned: 1, unresolved: 0 },
-    { date: '2028-04-03', siteId: 'site-4', siteName: 'Warehouse', assigned: 1, unassigned: 1, unresolved: 0 },
+    {
+      date: '2028-04-03', siteId: 'site-5', siteName: 'Annex',
+      assigned: 1, unassigned: 0, unresolved: 0, scheduledOfficers: 1, target: null, shortfall: null,
+    },
+    {
+      date: '2028-04-03', siteId: 'site-2', siteName: 'Warehouse',
+      assigned: 0, unassigned: 1, unresolved: 0, scheduledOfficers: 0, target: null, shortfall: null,
+    },
+    {
+      date: '2028-04-03', siteId: 'site-4', siteName: 'Warehouse',
+      assigned: 1, unassigned: 1, unresolved: 0, scheduledOfficers: 1, target: null, shortfall: null,
+    },
   ]);
 });
 
@@ -126,8 +135,106 @@ test('counts overnight shifts by day and distinguishes archived assignments from
   ];
 
   assert.deepEqual(getStaffingCoverage(days, sites, officers), [
-    { date: '2028-04-03', siteId: site.id, siteName: site.label, assigned: 1, unassigned: 1, unresolved: 1 },
-    { date: '2028-04-04', siteId: site.id, siteName: site.label, assigned: 1, unassigned: 0, unresolved: 1 },
+    {
+      date: '2028-04-03', siteId: site.id, siteName: site.label,
+      assigned: 1, unassigned: 1, unresolved: 1, scheduledOfficers: 1, target: null, shortfall: null,
+    },
+    {
+      date: '2028-04-04', siteId: site.id, siteName: site.label,
+      assigned: 1, unassigned: 0, unresolved: 1, scheduledOfficers: 1, target: null, shortfall: null,
+    },
   ]);
   assert.deepEqual(getStaffingCoverage(getWeekSchedule(rows.slice(-1), '2028-04-03').days, sites, officers), []);
+});
+
+test('compares the target with distinct scheduled officer IDs for each site and day', () => {
+  const otherOfficer = { id: 'officer-8', label: officer.label };
+  const unresolved = { id: 'officer-7', label: 'Legacy officer' };
+  const rows = [
+    shift('2028-04-03T08:00', '2028-04-03T10:00'),
+    shift('2028-04-03T22:00', '2028-04-04T06:00', { ...officer, label: 'Old name' }),
+    shift('2028-04-03T08:00', '2028-04-03T14:00', unresolved),
+    shift('2028-04-03T19:00', '2028-04-03T23:00', null),
+    shift('2028-04-04T05:00', '2028-04-04T10:00', otherOfficer),
+  ];
+  const sites = [{ id: site.id, values: ['Renamed warehouse'], dailyStaffingTarget: 2 }];
+  const officers = [
+    { id: officer.id, values: [officer.label], archived: true },
+    { id: otherOfficer.id, values: [otherOfficer.label] },
+    { id: unresolved.id, values: [unresolved.label], archived: true, unresolved: true },
+  ];
+  const { days } = getWeekSchedule(rows, '2028-04-03');
+
+  const coverage = getStaffingCoverage(days, sites, officers);
+  assert.deepEqual(coverage[0], {
+    date: '2028-04-03', siteId: site.id, siteName: 'Renamed warehouse',
+    assigned: 2, unassigned: 1, unresolved: 1, scheduledOfficers: 1, target: 2, shortfall: 1,
+  });
+  assert.deepEqual(coverage[1], {
+    date: '2028-04-04', siteId: site.id, siteName: 'Renamed warehouse',
+    assigned: 2, unassigned: 0, unresolved: 0, scheduledOfficers: 2, target: 2, shortfall: 0,
+  });
+  assert.deepEqual(coverage.slice(2).map(({ date, scheduledOfficers, target, shortfall }) => (
+    [date, scheduledOfficers, target, shortfall]
+  )), [
+    ['2028-04-05', 0, 2, 2],
+    ['2028-04-06', 0, 2, 2],
+    ['2028-04-07', 0, 2, 2],
+    ['2028-04-08', 0, 2, 2],
+    ['2028-04-09', 0, 2, 2],
+  ]);
+});
+
+test('keeps zero targets active and omits targets for unset, archived and unresolved sites', () => {
+  const referencedSites = [
+    site,
+    { id: 'site-5', label: 'Archived' },
+    { id: 'site-6', label: 'Unresolved' },
+    { id: 'site-7', label: 'Unset' },
+  ];
+  const rows = referencedSites.map(site => [
+    site,
+    officer,
+    { start: '2028-04-03T07:00', end: '2028-04-03T09:00' },
+  ]);
+  const sites = [
+    { id: site.id, values: [site.label], dailyStaffingTarget: 0 },
+    { id: 'site-5', values: ['Archived'], archived: true, dailyStaffingTarget: 2 },
+    { id: 'site-6', values: ['Unresolved'], archived: true, unresolved: true, dailyStaffingTarget: 2 },
+    { id: 'site-7', values: ['Unset'] },
+  ];
+  const { days } = getWeekSchedule(rows, '2028-04-03');
+  const coverage = getStaffingCoverage(days, sites, [{ id: officer.id, values: [officer.label] }]);
+
+  assert.deepEqual(coverage.slice(0, 4).map(({ siteId, scheduledOfficers, target, shortfall }) => (
+    [siteId, scheduledOfficers, target, shortfall]
+  )), [
+    ['site-5', 1, null, null],
+    ['site-6', 1, null, null],
+    ['site-7', 1, null, null],
+    [site.id, 1, 0, 0],
+  ]);
+  assert.equal(coverage.length, 10);
+  assert.deepEqual(coverage.at(-1), {
+    date: '2028-04-09', siteId: site.id, siteName: site.label,
+    assigned: 0, unassigned: 0, unresolved: 0, scheduledOfficers: 0, target: 0, shortfall: 0,
+  });
+});
+
+test('adds empty coverage rows only on dates in the selected week that support shifts', () => {
+  const sites = [{ id: site.id, values: [site.label], dailyStaffingTarget: 2 }];
+  const officers = [{ id: officer.id, values: [officer.label] }];
+  const rows = [shift('9999-12-26T23:00', '9999-12-27T06:00')];
+
+  const { days } = getWeekSchedule(rows, '9999-12-27');
+  const coverage = getStaffingCoverage(days, sites, officers);
+  assert.deepEqual(coverage.map(({ date, scheduledOfficers, shortfall }) => (
+    [date, scheduledOfficers, shortfall]
+  )), [
+    ['9999-12-27', 1, 1],
+    ['9999-12-28', 0, 2],
+    ['9999-12-29', 0, 2],
+    ['9999-12-30', 0, 2],
+    ['9999-12-31', 0, 2],
+  ]);
 });

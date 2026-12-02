@@ -1,6 +1,7 @@
 import {
   addDirectoryRecord, commitRecords, officerQualifications, officerStatuses, openRecords,
-  readOfficerQualifications, readOfficerStatus, readReference, referenceDirectory, saveShift, schemas, unassigned,
+  readOfficerQualifications, readOfficerStatus, readReference, referenceDirectory, saveShift,
+  schemas, setSiteStaffingTarget, unassigned,
 } from './records.js';
 import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart } from './week-schedule.js';
 
@@ -193,17 +194,22 @@ function coverageSummary(days, range) {
     const name = site.values[0];
     nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   }
-  const rows = coverage.map(({ date, siteId, siteName, assigned, unassigned, unresolved }) => {
+  const rows = coverage.map(({ date, siteId, siteName, assigned, unassigned, unresolved, scheduledOfficers, target, shortfall }) => {
     const location = nameCounts.get(siteName) > 1 ? `${siteName} (${siteId})` : siteName;
+    const targetCell = target === null ? '—' : `${scheduledOfficers} of ${target} officers
+      ${shortfall > 0
+        ? `<small class="coverage-gap">Short ${shortfall} ${shortfall === 1 ? 'officer' : 'officers'}</small>`
+        : '<small class="tag coverage-gap">Target met</small>'}`;
     return `<tr><td>${esc(dayFormat.format(new Date(date)))}</td><td>${esc(location)}</td>
-      <td>${assigned}</td><td>${unassigned}</td><td>${unresolved}</td></tr>`;
+      <td>${assigned}</td><td>${unassigned}</td><td>${unresolved}</td><td>${targetCell}</td></tr>`;
   }).join('');
-  return `<p>${esc(range)} · All scheduled assignments. Overnight shifts count on each day they cover.
-    Needs review means an older shift has an unresolved officer.</p>
-    <div class="scroll" role="region" aria-labelledby="coverage-heading" tabindex="0">
+  return `<p>${esc(range)} · All scheduled assignments. Each officer counts once per site per day toward the target.
+    Overnight shifts count on each day they cover. Needs review means an older shift has an unresolved officer.</p>
+    <div class="scroll coverage-scroll" role="region" aria-labelledby="coverage-heading" tabindex="0">
       <table class="coverage-table"><thead><tr>
         <th scope="col">Day</th><th scope="col">Site</th><th scope="col">Assigned</th>
         <th scope="col">Unassigned</th><th scope="col">Needs review</th>
+        <th scope="col">Daily target</th>
       </tr></thead><tbody>${rows}</tbody></table>
     </div>`;
 }
@@ -224,7 +230,8 @@ function shiftList(shifts) {
 function recordTable(module, include = () => true) {
   const fields = schemas[module];
   const directory = entities[module];
-  const headings = [...fields, ...(directory ? ['ID', 'Directory status'] : []), 'Actions'];
+  const headings = [...fields, ...(module === 'Sites' ? ['Daily staffing target'] : []),
+    ...(directory ? ['ID', 'Directory status'] : []), 'Actions'];
   const rows = store.db[module].flatMap((record, index) => {
     if (!include(record)) return [];
     const values = directory ? record.values : record;
@@ -235,6 +242,7 @@ function recordTable(module, include = () => true) {
       if (module === 'Officers' && field === 'Qualifications') return `<td>${esc(value.join(', '))}</td>`;
       return `<td>${esc(value)}</td>`;
     });
+    if (module === 'Sites') cells.push(`<td>${esc(record.dailyStaffingTarget ?? 'Not set')}</td>`);
     if (directory) {
       const status = record.unresolved ? 'Legacy reference' : record.archived ? 'Archived' : 'Available';
       cells.push(`<td>${esc(record.id)}</td>`, `<td>${status}</td>`);
@@ -292,10 +300,14 @@ function renderEditor(focus = false) {
   }).join('');
   const performance = module === 'Performance' ? `<p>Draft generator uses only supplied evidence.
     Supervisor must verify and approve separately.</p><button type="button" data-action="draft">Generate review template</button>` : '';
+  const siteTarget = module === 'Sites' ? `<label for="site-staffing-target">Daily staffing target</label>
+    <input id="site-staffing-target" name="site-staffing-target" type="number" inputmode="numeric" min="0" step="1"
+      max="${Number.MAX_SAFE_INTEGER}" aria-describedby="staffing-target-help" value="${esc(record?.dailyStaffingTarget)}">
+    <small id="staffing-target-help">Minimum number of distinct scheduled officers each day. Leave blank to skip the target.</small>` : '';
   const editor = content.querySelector('#record-editor');
   editor.innerHTML = `<section class="card entry-card" aria-labelledby="editor-heading">
     <h3 id="editor-heading">${record ? 'Edit record' : 'Add record'}</h3>
-    <form id="entry">${fields}${performance}
+    <form id="entry">${fields}${siteTarget}${performance}
       <p id="form-error" class="error" role="alert" hidden></p>
       <div class="form-actions"><button class="primary" type="submit">Save record</button>
       ${record ? '<button type="button" data-action="cancel">Cancel</button>' : ''}</div>
@@ -435,8 +447,9 @@ content.addEventListener('submit', event => {
         saveShift(db, index, values, form.elements['shift-start'].value, form.elements['shift-end'].value);
         savedShift = db.Scheduling[index ?? db.Scheduling.length - 1];
       } else if (entities[module]) {
+        const entry = record ?? addDirectoryRecord(db, module, values);
         if (record) record.values = values;
-        else addDirectoryRecord(db, module, values);
+        if (module === 'Sites') setSiteStaffingTarget(entry, form.elements['site-staffing-target'].value);
       } else if (record) {
         db[module][index] = values;
       } else {

@@ -47,32 +47,55 @@ export function getWeekSchedule(rows, weekStart, unassignedOnly = false) {
   return { days, undated };
 }
 
+function coverageRow(date, siteId, siteName, target = null) {
+  return {
+    date,
+    siteId,
+    siteName,
+    assigned: 0,
+    unassigned: 0,
+    unresolved: 0,
+    target,
+    officerIds: new Set(),
+  };
+}
+
 export function getStaffingCoverage(days, sites, officers) {
   const siteNames = new Map(sites.map(site => [site.id, site.values[0]]));
+  const targetedSites = sites.filter(site => !site.archived && !site.unresolved && site.dailyStaffingTarget !== undefined);
   const unresolvedOfficers = new Set(officers.filter(officer => officer.unresolved).map(officer => officer.id));
 
   return days.flatMap(({ date, shifts }) => {
     const bySite = new Map();
+    // The final displayed week includes dates beyond year 9999 which cannot be scheduled.
+    if (date.length === 10) {
+      for (const site of targetedSites) {
+        bySite.set(site.id, coverageRow(date, site.id, site.values[0], site.dailyStaffingTarget));
+      }
+    }
+
     for (const { record: [site, officer] } of shifts) {
       let counts = bySite.get(site.id);
       if (!counts) {
-        counts = {
-          date,
-          siteId: site.id,
-          siteName: siteNames.get(site.id) || site.label,
-          assigned: 0,
-          unassigned: 0,
-          unresolved: 0,
-        };
+        counts = coverageRow(date, site.id, siteNames.get(site.id) || site.label);
         bySite.set(site.id, counts);
       }
 
       if (officer === null) counts.unassigned += 1;
       else if (unresolvedOfficers.has(officer.id)) counts.unresolved += 1;
-      else counts.assigned += 1;
+      else {
+        counts.assigned += 1;
+        counts.officerIds.add(officer.id);
+      }
     }
 
-    return [...bySite.values()].sort((left, right) => left.siteName.localeCompare(right.siteName, 'en')
-      || left.siteId.localeCompare(right.siteId, 'en'));
+    return [...bySite.values()]
+      .sort((left, right) => left.siteName.localeCompare(right.siteName, 'en')
+        || left.siteId.localeCompare(right.siteId, 'en'))
+      .map(({ officerIds, ...counts }) => ({
+        ...counts,
+        scheduledOfficers: officerIds.size,
+        shortfall: counts.target === null ? null : Math.max(counts.target - officerIds.size, 0),
+      }));
   });
 }
