@@ -31,7 +31,7 @@ test('migrates unversioned officer details and recognizes only combinations of k
 
   const { db, readOnly } = openRecords();
   assert.equal(readOnly, false);
-  assert.equal(db.schemaVersion, 3);
+  assert.equal(db.schemaVersion, 4);
   assert.deepEqual(db.Officers.map(officer => officer.values), [
     ['Avery', ['Armed', 'AED/First Aid', 'CPR'], 'Active'],
     ['Morgan', ['Armed; Custom Training'], 'Legacy status'],
@@ -82,7 +82,7 @@ test('migrates version 2 without changing officer identities, archives or saved 
   assert.deepEqual(JSON.parse(saved), db);
 
   commitRecords(store, updated => addDirectoryRecord(updated, 'Sites', ['Annex']));
-  assert.equal(JSON.parse(saved).schemaVersion, 3);
+  assert.equal(JSON.parse(saved).schemaVersion, 4);
   assert.deepEqual(openRecords().db, store.db);
 });
 

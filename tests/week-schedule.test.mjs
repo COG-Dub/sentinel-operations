@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart } from '../week-schedule.js';
+import {
+  addCalendarDays, getStaffingCoverage, getWeekSchedule, getWeekStart, groupScheduleEntries,
+} from '../week-schedule.js';
 
 const site = { id: 'site-1', label: 'Warehouse' };
 const officer = { id: 'officer-2', label: 'Avery' };
@@ -86,6 +88,38 @@ test('shows all undated shifts separately and applies the Unassigned filter to b
   const unassigned = getWeekSchedule(rows, '2028-04-03', true);
   assert.deepEqual(unassigned.days[0].shifts, [{ record: rows[1], index: 1 }]);
   assert.deepEqual(unassigned.undated, [{ record: rows[2], index: 2 }]);
+});
+
+test('groups visible staffing slots by group ID without merging identical independent shifts', () => {
+  const period = { start: '2028-04-03T08:00', end: '2028-04-03T16:00' };
+  const rows = [
+    [site, officer, { ...period, staffingGroup: 'staffing-1' }],
+    [site, null, period],
+    [site, null, { ...period, staffingGroup: 'staffing-2' }],
+    [site, null, { ...period, staffingGroup: 'staffing-1' }],
+    [site, null, period],
+    [site, null, { ...period, staffingGroup: 'staffing-1' }],
+  ];
+  const entries = getWeekSchedule(rows, '2028-04-03').days[0].shifts;
+  const original = structuredClone(entries);
+
+  const all = groupScheduleEntries(entries);
+  assert.deepEqual(all, [
+    { record: rows[0], index: 0, officers: [officer, null, null] },
+    { record: rows[1], index: 1, officers: [null] },
+    { record: rows[2], index: 2, officers: [null] },
+    { record: rows[4], index: 4, officers: [null] },
+  ]);
+  assert.equal(all[0].record, rows[0]);
+  assert.deepEqual(entries, original);
+
+  const unassigned = getWeekSchedule(rows, '2028-04-03', true).days[0].shifts;
+  assert.deepEqual(groupScheduleEntries(unassigned), [
+    { record: rows[1], index: 1, officers: [null] },
+    { record: rows[2], index: 2, officers: [null] },
+    { record: rows[3], index: 3, officers: [null, null] },
+    { record: rows[4], index: 4, officers: [null] },
+  ]);
 });
 
 test('groups coverage by stable site IDs and sorts each day by current name and ID', () => {
